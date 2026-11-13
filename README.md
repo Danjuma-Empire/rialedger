@@ -64,3 +64,7 @@ npm run build
 ```
 
 The backend schema and unit-economics calculations live in `../rialedger-backend`.
+
+## Supabase environment setup
+
+Copy `.env.example` to `.env.local` and fill in the values from Supabase Dashboard -> Project Settings -> API. Only `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` belong in the frontend. The service-role key must never be placed in this repository's frontend environment or exposed to a client component.
