@@ -91,7 +91,7 @@ export default function Home() {
         <nav className="primary-nav" aria-label="Primary navigation">
           <span className="eyebrow">Workspace</span>
           {navItems.map(({ label, icon: Icon, active }) => (
-            <a className={active ? "active" : ""} href={label === "Reports" ? "/reports" : label === "Inventory" ? "/inventory" : label === "Procurement" ? "/procurement" : label === "Sales & orders" ? "/sales" : "#"} key={label}>
+            <a className={active ? "active" : ""} href={label === "Reports" ? "/reports" : label === "Inventory" ? "/inventory" : label === "Procurement" ? "/procurement" : label === "Sales & orders" ? "/sales" : label === "Cashbook" ? "/cashbook" : "#"} key={label}>
               <Icon size={17} strokeWidth={active ? 2.3 : 1.8} />{label}
             </a>
           ))}
