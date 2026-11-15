@@ -16,6 +16,7 @@ body { margin: 0; background: var(--canvas); color: var(--ink); font-family: Ari
 button, a { font: inherit; }
 button { cursor: pointer; }
 .app-shell { display: flex; min-height: 100vh; }
+.empty-panel { min-height: 220px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; color: var(--muted); text-align: center; }.empty-panel svg { color: var(--teal); }.empty-panel strong { color: var(--ink); font-family: Georgia, serif; font-size: 16px; font-weight: 400; }.empty-panel span { max-width: 230px; font-size: 10px; line-height: 1.5; }.empty-panel.compact { min-height: 160px; }
 .sidebar { width: 254px; flex: 0 0 254px; background: #17211f; color: #eef4ed; padding: 27px 17px 18px; display: flex; flex-direction: column; }
 .brand-lockup { display: flex; align-items: center; gap: 11px; padding: 0 10px 31px; }
 .brand-mark { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #6cc4b8; color: #b7eee5; font-family: Georgia, serif; font-size: 20px; }
