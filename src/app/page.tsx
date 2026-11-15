@@ -13,6 +13,7 @@ import {
   ReceiptText,
   Settings2,
   ShoppingBag,
+  Users,
   WalletCards,
 } from "lucide-react";
 import {
@@ -45,6 +46,7 @@ const navItems = [
   { label: "Inventory", icon: Package },
   { label: "Procurement", icon: ShoppingBag },
   { label: "Sales & orders", icon: ReceiptText },
+  { label: "Customers", icon: Users },
   { label: "Cashbook", icon: WalletCards },
   { label: "Reports", icon: BarChart3 },
 ];
@@ -91,7 +93,7 @@ export default function Home() {
         <nav className="primary-nav" aria-label="Primary navigation">
           <span className="eyebrow">Workspace</span>
           {navItems.map(({ label, icon: Icon, active }) => (
-            <a className={active ? "active" : ""} href={label === "Reports" ? "/reports" : label === "Inventory" ? "/inventory" : label === "Procurement" ? "/procurement" : label === "Sales & orders" ? "/sales" : label === "Cashbook" ? "/cashbook" : "#"} key={label}>
+            <a className={active ? "active" : ""} href={label === "Reports" ? "/reports" : label === "Inventory" ? "/inventory" : label === "Procurement" ? "/procurement" : label === "Sales & orders" ? "/sales" : label === "Cashbook" ? "/cashbook" : label === "Customers" ? "/customers" : "#"} key={label}>
               <Icon size={17} strokeWidth={active ? 2.3 : 1.8} />{label}
             </a>
           ))}
