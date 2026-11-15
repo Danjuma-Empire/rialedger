@@ -1,13 +1,36 @@
 "use client";
 
-import { ArrowRight, KeyRound, Mail, ShieldCheck } from "lucide-react";
+import { ArrowRight, KeyRound, LoaderCircle, Mail, ShieldCheck } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { FormEvent, useState } from "react";
+import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 
 export default function LoginPage() {
-  return (
-    <main className="login-page">
-      <div className="login-ambient" />
-      <section className="login-shell"><div className="login-brand"><div className="brand-mark">R</div><div><strong>RIA Ledger</strong><span>Business intelligence</span></div></div><div className="login-card"><div className="login-heading"><span className="section-kicker">Secure workspace access</span><h1>Welcome back</h1><p>Sign in to your business workspace and pick up where you left off.</p></div><form className="login-form"><label>Email address<div className="login-input"><Mail size={16} /><input type="email" placeholder="you@business.com" autoComplete="email" required /></div></label><label>Password<div className="login-input"><KeyRound size={16} /><input type="password" placeholder="Your password" autoComplete="current-password" required /></div></label><div className="login-options"><label className="remember"><input type="checkbox" /> Remember me</label><button className="link-button" type="button">Forgot password?</button></div><button className="primary-button login-submit" type="submit">Sign in <ArrowRight size={16} /></button></form><div className="login-divider"><span>or continue with</span></div><button className="oauth-button" type="button"><span className="google-mark">G</span> Continue with Google</button><div className="login-security"><ShieldCheck size={15} /><span>Your workspace data is isolated by tenant-level access policies.</span></div></div><p className="login-foot">New to RIA Ledger? <Link href="/onboarding">Create a workspace</Link></p></section>
-  </main>
-  );
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const router = useRouter();
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setIsSubmitting(true);
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setError("Supabase Auth is not configured in the frontend environment.");
+      setIsSubmitting(false);
+      return;
+    }
+    const { error: signInError } = await client.auth.signInWithPassword({ email, password });
+    if (signInError) {
+      setError(signInError.message);
+      setIsSubmitting(false);
+      return;
+    }
+    router.push("/");
+  }
+
+  return <main className="login-page"><div className="login-ambient" /><section className="login-shell"><div className="login-brand"><div className="brand-mark">R</div><div><strong>RIA Ledger</strong><span>Business intelligence</span></div></div><div className="login-card"><div className="login-heading"><span className="section-kicker">Secure workspace access</span><h1>Welcome back</h1><p>Sign in to your business workspace and continue with your real ledger.</p></div><form className="login-form" onSubmit={handleSubmit}><label>Email address<div className="login-input"><Mail size={16} /><input value={email} onChange={(event) => setEmail(event.target.value)} type="email" placeholder="you@business.com" autoComplete="email" required /></div></label><label>Password<div className="login-input"><KeyRound size={16} /><input value={password} onChange={(event) => setPassword(event.target.value)} type="password" placeholder="Your password" autoComplete="current-password" required /></div></label><div className="login-options"><label className="remember"><input type="checkbox" /> Remember me</label><button className="link-button" type="button">Forgot password?</button></div>{error && <p className="login-error" role="alert">{error}</p>}<button className="primary-button login-submit" disabled={isSubmitting} type="submit">{isSubmitting ? <LoaderCircle className="spin" size={16} /> : <ArrowRight size={16} />} {isSubmitting ? "Signing in" : "Sign in"}</button></form><div className="login-divider"><span>or continue with</span></div><button className="oauth-button" type="button"><span className="google-mark">G</span> Continue with Google</button><div className="login-security"><ShieldCheck size={15} /><span>Your workspace data is isolated by tenant-level access policies.</span></div></div><p className="login-foot">New to RIA Ledger? <Link href="/onboarding">Create a workspace</Link></p></section></main>;
 }
