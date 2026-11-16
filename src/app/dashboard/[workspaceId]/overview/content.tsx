@@ -6,19 +6,14 @@ import {
   ChevronDown,
   CircleDollarSign,
   FileDown,
-  LayoutDashboard,
-  LogOut,
   Package,
   Plus,
   ReceiptText,
-  Settings2,
-  ShoppingBag,
-  Users,
   WalletCards,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   CartesianGrid,
   Line,
@@ -28,9 +23,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { AppShell } from "../../../../components/AppShell";
 import { getSupabaseBrowserClient } from "../../../../lib/supabase-browser";
+import { useWorkspace } from "../../../../lib/workspace-context";
 
-// ── types ──────────────────────────────────────────────────────────────────
 interface PnlRow {
   gross_sales: number;
   discounts: number;
@@ -66,74 +62,15 @@ interface CashbookEntry {
   amount: number;
 }
 
-interface Profile {
-  full_name: string;
-  email: string;
+function formatNaira(kobo: number, currency = "NGN") {
+  return `${currency} ${(kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: 0 })}`;
 }
 
-interface Workspace {
-  id: string;
-  business_name: string;
-  currency_code: string;
-}
+export default function WorkspaceOverviewContent() {
+  const { workspaceId: paramWsId } = useParams<{ workspaceId: string }>();
+  const { workspace, workspaceId: contextWsId, currency, profile } = useWorkspace();
+  const activeId = paramWsId || contextWsId;
 
-// ── helpers ────────────────────────────────────────────────────────────────
-const kobo = (val: number, currency = "NGN") =>
-  `${currency} ${(val / 100).toLocaleString("en-NG", { minimumFractionDigits: 0 })}`;
-
-function todayMinus(days: number) {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-
-const navItems = [
-  { label: "Overview", icon: LayoutDashboard, segment: "overview" },
-  { label: "Inventory", icon: Package, href: "/inventory" },
-  { label: "Procurement", icon: ShoppingBag, href: "/procurement" },
-  { label: "Sales & orders", icon: ReceiptText, href: "/sales" },
-  { label: "Customers", icon: Users, href: "/customers" },
-  { label: "Cashbook", icon: WalletCards, href: "/cashbook" },
-  { label: "Reports", icon: BarChart3, href: "/reports" },
-];
-
-function MetricCard({
-  label,
-  value,
-  note,
-  icon: Icon,
-  accent,
-}: {
-  label: string;
-  value: string;
-  note: string;
-  icon: typeof CircleDollarSign;
-  accent: string;
-}) {
-  return (
-    <article className="metric-card">
-      <div className="metric-heading">
-        <span>{label}</span>
-        <span className={`metric-icon ${accent}`}>
-          <Icon size={17} strokeWidth={2} />
-        </span>
-      </div>
-      <strong>{value}</strong>
-      <div className="metric-note">
-        <ArrowUpRight size={14} />
-        <span>{note}</span>
-      </div>
-    </article>
-  );
-}
-
-// ── component ──────────────────────────────────────────────────────────────
-export default function DashboardOverviewContent() {
-  const { workspaceId } = useParams<{ workspaceId: string }>();
-  const router = useRouter();
-
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [pnl, setPnl] = useState<PnlRow | null>(null);
   const [inventory, setInventory] = useState<InventoryValRow[]>([]);
   const [recentOrders, setRecentOrders] = useState<RecentOrder[]>([]);
@@ -142,8 +79,7 @@ export default function DashboardOverviewContent() {
   const [inventoryTotal, setInventoryTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-
-  const [greeting, setGreeting] = useState("Good morning");
+  const [greeting, setGreeting] = useState("Good day");
 
   useEffect(() => {
     const h = new Date().getHours();
@@ -152,38 +88,38 @@ export default function DashboardOverviewContent() {
     else setGreeting("Good evening");
   }, []);
 
-  const load = useCallback(async () => {
+  const loadData = useCallback(async () => {
+    if (!activeId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const client = getSupabaseBrowserClient();
-    if (!client) { setError("Supabase not configured."); setLoading(false); return; }
+    if (!client) {
+      setError("Supabase not configured.");
+      setLoading(false);
+      return;
+    }
 
-    const from = todayMinus(30);
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    const from = d.toISOString().slice(0, 10);
     const to = new Date().toISOString().slice(0, 10);
 
     const [
-      { data: userData },
-      { data: wsData },
       { data: pnlData },
       { data: invData },
       { data: ordersData },
       { data: cashData },
       { data: cashSumData },
     ] = await Promise.all([
-      client.auth.getUser(),
-      client.from("workspaces").select("id, business_name, currency_code").eq("id", workspaceId).single(),
-      client.rpc("get_workspace_pnl", { target_workspace: workspaceId, period_start: from, period_end: to }),
-      client.rpc("get_workspace_inventory_valuation", { target_workspace: workspaceId }),
-      client.from("sales_orders").select("id, order_code, sale_date, net_total, payment_status").eq("workspace_id", workspaceId).eq("is_voided", false).order("sale_date", { ascending: false }).limit(5),
-      client.from("cashbook_entries").select("id, entry_date, entry_type, category, amount").eq("workspace_id", workspaceId).eq("is_voided", false).order("entry_date", { ascending: false }).limit(5),
-      client.from("cashbook_entries").select("amount, entry_type").eq("workspace_id", workspaceId).eq("is_voided", false),
+      client.rpc("get_workspace_pnl", { target_workspace: activeId, period_start: from, period_end: to }),
+      client.rpc("get_workspace_inventory_valuation", { target_workspace: activeId }),
+      client.from("sales_orders").select("id, order_code, sale_date, net_total, payment_status").eq("workspace_id", activeId).eq("is_voided", false).order("sale_date", { ascending: false }).limit(5),
+      client.from("cashbook_entries").select("id, entry_date, entry_type, category, amount").eq("workspace_id", activeId).eq("is_voided", false).order("entry_date", { ascending: false }).limit(5),
+      client.from("cashbook_entries").select("amount, entry_type").eq("workspace_id", activeId).eq("is_voided", false),
     ]);
 
-    if (userData.user) {
-      const { data: prof } = await client.from("profiles").select("full_name, email").eq("id", userData.user.id).single();
-      if (prof) setProfile(prof as Profile);
-    }
-
-    if (wsData) setWorkspace(wsData as Workspace);
     if (pnlData && pnlData.length > 0) setPnl(pnlData[0] as PnlRow);
     if (invData) {
       setInventory(invData as InventoryValRow[]);
@@ -200,315 +136,239 @@ export default function DashboardOverviewContent() {
       }, 0);
       setCashPosition(pos);
     }
-    if (!wsData) setError("Workspace not found or you don't have access.");
+
     setLoading(false);
-  }, [workspaceId]);
+  }, [activeId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
 
-  async function handleSignOut() {
-    const client = getSupabaseBrowserClient();
-    if (client) await client.auth.signOut();
-    document.cookie = "ria-active-workspace=; path=/; max-age=0";
-    localStorage.removeItem("ria-ledger-active-workspace");
-    router.push("/login");
-  }
-
-  const currency = workspace?.currency_code ?? "NGN";
-  const firstName = profile?.full_name?.split(" ")[0] ?? "there";
-  const avatarInitials = profile?.full_name?.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase() ?? "--";
+  const firstName = profile?.full_name?.split(" ")[0] || "there";
 
   return (
-    <main className="app-shell">
-      {/* ── Sidebar ── */}
-      <aside className="sidebar">
-        <div className="brand-lockup">
-          <div className="brand-mark">R</div>
-          <div>
-            <strong>RIA Ledger</strong>
-            <span>Business intelligence</span>
-          </div>
-        </div>
-
-        <div className="workspace-switcher">
-          <span className="eyebrow">Active workspace</span>
-          <button type="button">
-            <span>
-              <b>{workspace?.business_name?.[0] ?? "--"}</b>
-              {workspace?.business_name ?? "Loading…"}
-            </span>
-            <ChevronDown size={16} />
-          </button>
-        </div>
-
-        <nav className="primary-nav" aria-label="Primary navigation">
-          <span className="eyebrow">Workspace</span>
-          {navItems.map(({ label, icon: Icon, href, segment }) => {
-            const isActive = segment === "overview" || (href ? false : false);
-            const dest = href ?? `/dashboard/${workspaceId}/overview`;
-            return (
-              <Link className={isActive ? "active" : ""} href={dest} key={label}>
-                <Icon size={17} strokeWidth={isActive ? 2.3 : 1.8} />
-                {label}
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="sidebar-bottom">
-          <Link href="/onboarding">
-            <Settings2 size={17} /> Workspace settings
+    <AppShell
+      pageTitle={`${greeting}, ${firstName}`}
+      pageKicker={workspace?.business_name ? `${workspace.business_name} · Overview` : "Workspace Overview"}
+      actions={
+        <>
+          <Link className="outline-button" href="/reports">
+            <FileDown size={15} /> Investor pack
           </Link>
-          <div className="user-chip">
-            <div className="avatar">{avatarInitials}</div>
-            <div>
-              <strong>{profile?.full_name ?? "Loading…"}</strong>
-              <span>{profile?.email ?? ""}</span>
-            </div>
-            <button
-              type="button"
-              aria-label="Sign out"
-              onClick={handleSignOut}
-              style={{ background: "none", border: 0, color: "#8d9d97", cursor: "pointer", marginLeft: "auto", padding: 4 }}
-            >
-              <LogOut size={15} />
-            </button>
+          <Link className="primary-button" href="/sales">
+            <Plus size={16} /> Record sale
+          </Link>
+        </>
+      }
+    >
+      {/* KPI Cards */}
+      <section className="metric-grid" aria-label="Business KPIs">
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Liquid cash</span>
+            <span className="metric-icon teal"><CircleDollarSign size={17} /></span>
           </div>
-        </div>
-      </aside>
-
-      {/* ── Main content ── */}
-      <section className="content-area">
-        <header className="topbar">
-          <div>
-            <span className="eyebrow">Workspace overview</span>
-            <h1>{greeting}{profile ? `, ${firstName}` : ""}</h1>
+          <strong>{formatNaira(cashPosition, currency)}</strong>
+          <div className="metric-note">
+            <ArrowUpRight size={14} />
+            <span>From real cashbook entries</span>
           </div>
-          <div className="top-actions">
-            <Link className="outline-button" href="/reports">
-              <FileDown size={16} /> Investor pack
-            </Link>
-            <Link className="primary-button" href="/sales">
-              <Plus size={17} /> Record sale
-            </Link>
+        </article>
+
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Unsold inventory</span>
+            <span className="metric-icon ochre"><Package size={17} /></span>
           </div>
-        </header>
+          <strong>{formatNaira(inventoryTotal, currency)}</strong>
+          <div className="metric-note">
+            <ArrowUpRight size={14} />
+            <span>At weighted average cost</span>
+          </div>
+        </article>
 
-        <div className="content-scroll">
-          {loading && (
-            <div className="empty-panel" style={{ minHeight: 320 }}>
-              <BarChart3 size={22} className="spin" />
-              <strong>Loading workspace data…</strong>
-            </div>
-          )}
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>True net profit</span>
+            <span className="metric-icon blue"><BarChart3 size={17} /></span>
+          </div>
+          <strong style={{ color: (pnl?.net_profit || 0) < 0 ? "var(--danger)" : "inherit" }}>
+            {formatNaira(pnl?.net_profit || 0, currency)}
+          </strong>
+          <div className="metric-note">
+            <ArrowUpRight size={14} />
+            <span>{pnl?.units_sold ? `${pnl.units_sold} units sold` : "Last 30 days"}</span>
+          </div>
+        </article>
 
-          {!loading && error && (
-            <p className="login-error" role="alert">{error}</p>
-          )}
-
-          {!loading && !error && (
-            <>
-              <div className="page-intro">
-                <div>
-                  <p className="section-kicker">Executive overview</p>
-                  <h2>Your business at a glance</h2>
-                  <p className="muted-copy">Last 30 days • {workspace?.business_name}</p>
-                </div>
-                <div className="period-control">
-                  <span>Reporting period</span>
-                  <button type="button">Last 30 days <ChevronDown size={15} /></button>
-                </div>
-              </div>
-
-              {/* KPI cards */}
-              <section className="metric-grid" aria-label="Business KPIs">
-                <MetricCard
-                  label="Liquid cash"
-                  value={kobo(cashPosition, currency)}
-                  note={cashPosition > 0 ? "From cashbook entries" : "No cashbook entries yet"}
-                  icon={CircleDollarSign}
-                  accent="teal"
-                />
-                <MetricCard
-                  label="Unsold inventory"
-                  value={kobo(inventoryTotal, currency)}
-                  note={inventoryTotal > 0 ? "At weighted average cost" : "No stock recorded yet"}
-                  icon={Package}
-                  accent="ochre"
-                />
-                <MetricCard
-                  label="True net profit"
-                  value={kobo(pnl?.net_profit ?? 0, currency)}
-                  note={pnl?.units_sold ? `${pnl.units_sold} units sold` : "No sales recorded yet"}
-                  icon={BarChart3}
-                  accent="blue"
-                />
-                <MetricCard
-                  label="Discount leakage"
-                  value={kobo(pnl?.discounts ?? 0, currency)}
-                  note={pnl?.discounts ? "Given away this period" : "No discounts recorded yet"}
-                  icon={ReceiptText}
-                  accent="rose"
-                />
-              </section>
-
-              {/* Charts + investor snapshot */}
-              <section className="insight-grid">
-                <article className="panel chart-panel">
-                  <div className="panel-header">
-                    <div>
-                      <h3>Revenue and profit</h3>
-                      <p>Last 30 days, {currency}</p>
-                    </div>
-                  </div>
-                  {recentOrders.length === 0 ? (
-                    <div className="empty-panel">
-                      <BarChart3 size={22} />
-                      <strong>No performance data yet</strong>
-                      <span>Complete your first sale to see revenue and profit trends.</span>
-                    </div>
-                  ) : (
-                    <ResponsiveContainer width="100%" height={220}>
-                      <LineChart
-                        data={recentOrders.map((o) => ({
-                          date: o.sale_date.slice(5),
-                          revenue: o.net_total / 100,
-                        }))}
-                        margin={{ top: 10, right: 20, left: 10, bottom: 0 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e1d7" />
-                        <XAxis dataKey="date" tick={{ fontSize: 10 }} />
-                        <YAxis tick={{ fontSize: 10 }} />
-                        <Tooltip formatter={(v) => `${currency} ${Number(v).toLocaleString()}`} />
-                        <Line type="monotone" dataKey="revenue" stroke="#0f766e" strokeWidth={2} dot={false} />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  )}
-                </article>
-
-                <article className="panel investor-panel">
-                  <div className="panel-header">
-                    <div>
-                      <h3>Investor snapshot</h3>
-                      <p>Generated from workspace records</p>
-                    </div>
-                    <span className="status-dot">{pnl?.units_sold ? "Live" : "Waiting"}</span>
-                  </div>
-                  <div className="snapshot-hero">
-                    <span>Business value created</span>
-                    <strong>{kobo(pnl?.gross_profit ?? 0, currency)}</strong>
-                    <small>
-                      {pnl?.gross_profit
-                        ? "Gross profit (net revenue minus COGS)"
-                        : "Appears after sales and landed COGS are recorded"}
-                    </small>
-                  </div>
-                  <div className="snapshot-lines">
-                    <div>
-                      <span>Units sold</span>
-                      <strong>{pnl?.units_sold ?? 0}</strong>
-                    </div>
-                    <div>
-                      <span>Average order value</span>
-                      <strong>
-                        {pnl?.units_sold
-                          ? kobo(Math.round((pnl.net_revenue ?? 0) / pnl.units_sold), currency)
-                          : kobo(0, currency)}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Gross margin</span>
-                      <strong>
-                        {pnl?.gross_margin_percent != null ? `${Number(pnl.gross_margin_percent).toFixed(1)}%` : "0%"}
-                      </strong>
-                    </div>
-                  </div>
-                  <Link className="text-button" href="/reports">
-                    Open full investor report <ArrowUpRight size={15} />
-                  </Link>
-                </article>
-              </section>
-
-              {/* Activity + category margin */}
-              <section className="lower-grid">
-                <article className="panel activity-panel">
-                  <div className="panel-header">
-                    <div>
-                      <h3>Recent activity</h3>
-                      <p>Sales, stock movements, and operating costs</p>
-                    </div>
-                  </div>
-                  {recentOrders.length === 0 && recentCash.length === 0 ? (
-                    <div className="empty-panel compact">
-                      <ReceiptText size={20} />
-                      <strong>No activity yet</strong>
-                      <span>Your real ledger activity will appear here.</span>
-                    </div>
-                  ) : (
-                    <div className="activity-list">
-                      {recentOrders.map((o) => (
-                        <div className="activity-row" key={o.id}>
-                          <div className="activity-icon teal"><ReceiptText size={14} /></div>
-                          <div className="activity-desc">
-                            <strong>{o.order_code}</strong>
-                            <span>{o.sale_date.slice(0, 10)} · {o.payment_status}</span>
-                          </div>
-                          <strong className="positive-amount">+{kobo(o.net_total, currency)}</strong>
-                        </div>
-                      ))}
-                      {recentCash.map((e) => (
-                        <div className="activity-row" key={e.id}>
-                          <div className={`activity-icon ${e.entry_type === "CAPITAL_IN" || e.entry_type === "OTHER_INCOME" ? "teal" : "rose"}`}>
-                            <WalletCards size={14} />
-                          </div>
-                          <div className="activity-desc">
-                            <strong>{e.category}</strong>
-                            <span>{e.entry_date} · {e.entry_type.replace("_", " ")}</span>
-                          </div>
-                          <strong className={e.entry_type === "OPEX" || e.entry_type === "OWNER_DRAWING" ? "negative-amount" : "positive-amount"}>
-                            {e.entry_type === "OPEX" || e.entry_type === "OWNER_DRAWING" ? "-" : "+"}
-                            {kobo(e.amount, currency)}
-                          </strong>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </article>
-
-                <article className="panel category-panel">
-                  <div className="panel-header">
-                    <div>
-                      <h3>Category margin</h3>
-                      <p>Profitability by product group</p>
-                    </div>
-                  </div>
-                  {inventory.length === 0 ? (
-                    <div className="empty-panel compact">
-                      <Package size={20} />
-                      <strong>No categories yet</strong>
-                      <span>Add inventory to calculate margins.</span>
-                    </div>
-                  ) : (
-                    <div className="category-list">
-                      {inventory.map((row) => (
-                        <div className="category-row" key={row.category}>
-                          <div>
-                            <strong>{row.category}</strong>
-                            <span>{row.units} units · {kobo(row.inventory_value, currency)}</span>
-                          </div>
-                          <span className={`margin-pill ${Number(row.estimated_margin_percent) > 20 ? "good" : "low"}`}>
-                            {Number(row.estimated_margin_percent).toFixed(1)}%
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </article>
-              </section>
-            </>
-          )}
-        </div>
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Discount leakage</span>
+            <span className="metric-icon rose"><ReceiptText size={17} /></span>
+          </div>
+          <strong>{formatNaira(pnl?.discounts || 0, currency)}</strong>
+          <div className="metric-note">
+            <ArrowUpRight size={14} />
+            <span>Recorded separately from revenue</span>
+          </div>
+        </article>
       </section>
-    </main>
+
+      {/* Charts & Investor snapshot */}
+      <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 20, marginBottom: 20 }}>
+        {/* Revenue Trend Chart */}
+        <article className="panel" style={{ padding: 22 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+            <div>
+              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Revenue & Profit Trend</h3>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>Sales orders across time ({currency})</p>
+            </div>
+          </div>
+
+          {recentOrders.length === 0 ? (
+            <div className="empty-panel" style={{ minHeight: 200 }}>
+              <BarChart3 size={24} style={{ color: "var(--teal)" }} />
+              <strong>No performance data yet</strong>
+              <span>Complete your first sale to visualize revenue and profit trends.</span>
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height={210}>
+              <LineChart
+                data={recentOrders.map((o) => ({
+                  date: o.sale_date.slice(5, 10),
+                  revenue: o.net_total / 100,
+                }))}
+                margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e1d7" />
+                <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip formatter={(v) => `${currency} ${Number(v).toLocaleString()}`} />
+                <Line type="monotone" dataKey="revenue" stroke="#0f766e" strokeWidth={2.5} dot={{ r: 3 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </article>
+
+        {/* Investor Snapshot Card */}
+        <article className="panel" style={{ padding: 22 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+            <div>
+              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Investor Snapshot</h3>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>Unit economics overview</p>
+            </div>
+            <span className="stock-badge healthy">{pnl?.units_sold ? "Live" : "Waiting"}</span>
+          </div>
+
+          <div style={{ background: "#edf7f4", padding: "14px 18px", borderRadius: 8, marginBottom: 18 }}>
+            <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5, textTransform: "uppercase" }}>Business value created</span>
+            <strong style={{ display: "block", fontFamily: "Georgia, serif", fontSize: 26, color: "var(--teal-dark)", margin: "4px 0" }}>
+              {formatNaira(pnl?.gross_profit || 0, currency)}
+            </strong>
+            <small style={{ color: "#406057", fontSize: 11.5 }}>Gross profit (Net revenue minus COGS)</small>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 18, borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
+            <div>
+              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Units sold</span>
+              <strong style={{ fontSize: 16 }}>{pnl?.units_sold || 0}</strong>
+            </div>
+            <div>
+              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Avg order</span>
+              <strong style={{ fontSize: 15 }}>
+                {pnl?.units_sold ? formatNaira(Math.round((pnl.net_revenue || 0) / pnl.units_sold), currency) : formatNaira(0, currency)}
+              </strong>
+            </div>
+            <div>
+              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Margin</span>
+              <strong style={{ fontSize: 16, color: "var(--teal)" }}>
+                {pnl?.gross_margin_percent ? `${Number(pnl.gross_margin_percent).toFixed(1)}%` : "0%"}
+              </strong>
+            </div>
+          </div>
+
+          <Link href="/reports" className="outline-button" style={{ width: "100%", justifyContent: "center", fontSize: 13 }}>
+            Open full investor report <ArrowUpRight size={14} />
+          </Link>
+        </article>
+      </div>
+
+      {/* Activity & Category Margin */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+        {/* Recent Activity */}
+        <article className="panel" style={{ padding: 22 }}>
+          <div style={{ marginBottom: 16 }}>
+            <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Recent Activity</h3>
+            <p style={{ color: "var(--muted)", fontSize: 12 }}>Sales and cash movements</p>
+          </div>
+
+          {recentOrders.length === 0 && recentCash.length === 0 ? (
+            <div className="empty-panel compact">
+              <ReceiptText size={22} style={{ color: "var(--teal)" }} />
+              <strong>No activity yet</strong>
+              <span>Transactions will appear here in real time.</span>
+            </div>
+          ) : (
+            <div className="activity-list">
+              {recentOrders.map((o) => (
+                <div className="activity-row" key={o.id}>
+                  <div className="activity-icon teal"><ReceiptText size={15} /></div>
+                  <div className="activity-desc">
+                    <strong>{o.order_code}</strong>
+                    <span>{o.sale_date.slice(0, 10)} · {o.payment_status}</span>
+                  </div>
+                  <strong className="positive-amount">+{formatNaira(o.net_total, currency)}</strong>
+                </div>
+              ))}
+              {recentCash.map((e) => (
+                <div className="activity-row" key={e.id}>
+                  <div className={`activity-icon ${e.entry_type === "CAPITAL_IN" || e.entry_type === "OTHER_INCOME" ? "teal" : "rose"}`}>
+                    <WalletCards size={15} />
+                  </div>
+                  <div className="activity-desc">
+                    <strong>{e.category}</strong>
+                    <span>{e.entry_date} · {e.entry_type.replace("_", " ")}</span>
+                  </div>
+                  <strong className={e.entry_type === "OPEX" || e.entry_type === "OWNER_DRAWING" ? "negative-amount" : "positive-amount"}>
+                    {e.entry_type === "OPEX" || e.entry_type === "OWNER_DRAWING" ? "−" : "+"}
+                    {formatNaira(e.amount, currency)}
+                  </strong>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+
+        {/* Category Margin */}
+        <article className="panel" style={{ padding: 22 }}>
+          <div style={{ marginBottom: 16 }}>
+            <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Category Profitability</h3>
+            <p style={{ color: "var(--muted)", fontSize: 12 }}>Margin performance by product category</p>
+          </div>
+
+          {inventory.length === 0 ? (
+            <div className="empty-panel compact">
+              <Package size={22} style={{ color: "var(--teal)" }} />
+              <strong>No inventory yet</strong>
+              <span>Add products to track category margins.</span>
+            </div>
+          ) : (
+            <div className="category-list">
+              {inventory.map((row) => (
+                <div className="category-row" key={row.category}>
+                  <div>
+                    <strong>{row.category}</strong>
+                    <span>{row.units} units in stock · {formatNaira(row.inventory_value, currency)}</span>
+                  </div>
+                  <span className={`margin-pill ${Number(row.estimated_margin_percent) > 20 ? "good" : "low"}`}>
+                    {Number(row.estimated_margin_percent).toFixed(1)}% margin
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+      </div>
+    </AppShell>
   );
 }

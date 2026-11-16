@@ -1,26 +1,18 @@
 "use client";
 
-import { ArrowUpRight, BarChart3, ChevronDown, CircleDollarSign, FileDown, LayoutDashboard, Package, Plus, ReceiptText, Settings2, ShoppingBag, Users, WalletCards } from "lucide-react";
-
-const navItems = [
-  { label: "Overview", icon: LayoutDashboard, href: "/", active: true },
-  { label: "Inventory", icon: Package, href: "/inventory" },
-  { label: "Procurement", icon: ShoppingBag, href: "/procurement" },
-  { label: "Sales & orders", icon: ReceiptText, href: "/sales" },
-  { label: "Customers", icon: Users, href: "/customers" },
-  { label: "Cashbook", icon: WalletCards, href: "/cashbook" },
-  { label: "Reports", icon: BarChart3, href: "/reports" },
-];
-
-const money = (value: number) => `NGN ${value.toLocaleString("en-NG")}`;
-
-function MetricCard({ label, value, note, icon: Icon, accent }: { label: string; value: string; note: string; icon: typeof CircleDollarSign; accent: string }) {
-  return <article className="metric-card"><div className="metric-heading"><span>{label}</span><span className={`metric-icon ${accent}`}><Icon size={17} strokeWidth={2} /></span></div><strong>{value}</strong><div className="metric-note"><ArrowUpRight size={14} /><span>{note}</span></div></article>;
-}
+import React, { Suspense } from "react";
+import WorkspaceOverviewContent from "./dashboard/[workspaceId]/overview/content";
 
 export default function Home() {
-  return <main className="app-shell">
-    <aside className="sidebar"><div className="brand-lockup"><div className="brand-mark">R</div><div><strong>RIA Ledger</strong><span>Business intelligence</span></div></div><div className="workspace-switcher"><span className="eyebrow">Active workspace</span><button type="button"><span><b>--</b> Select workspace</span><ChevronDown size={16} /></button></div><nav className="primary-nav" aria-label="Primary navigation"><span className="eyebrow">Workspace</span>{navItems.map(({ label, icon: Icon, href, active }) => <a className={active ? "active" : ""} href={href} key={label}><Icon size={17} strokeWidth={active ? 2.3 : 1.8} />{label}</a>)}</nav><div className="sidebar-bottom"><a href="/onboarding"><Settings2 size={17} /> Workspace settings</a><div className="user-chip"><div className="avatar">--</div><div><strong>Not signed in</strong><span>Connect an account</span></div><ChevronDown size={15} /></div></div></aside>
-    <section className="content-area"><header className="topbar"><div><span className="eyebrow">Workspace overview</span><h1>Good morning</h1></div><div className="top-actions"><a className="outline-button" href="/reports"><FileDown size={16} /> Investor pack</a><a className="primary-button" href="/sales"><Plus size={17} /> Record sale</a></div></header><div className="content-scroll"><div className="page-intro"><div><p className="section-kicker">Executive overview</p><h2>Your business at a glance</h2><p className="muted-copy">Connect a workspace and start recording real activity to unlock financial insights.</p></div><div className="period-control"><span>Reporting period</span><button type="button">Last 30 days <ChevronDown size={15} /></button></div></div><section className="metric-grid" aria-label="Business KPIs"><MetricCard label="Liquid cash" value={money(0)} note="No cashbook entries yet" icon={CircleDollarSign} accent="teal" /><MetricCard label="Unsold inventory" value={money(0)} note="No products recorded yet" icon={Package} accent="ochre" /><MetricCard label="True net profit" value={money(0)} note="No sales recorded yet" icon={BarChart3} accent="blue" /><MetricCard label="Discount leakage" value={money(0)} note="No discounts recorded yet" icon={ReceiptText} accent="rose" /></section><section className="insight-grid"><article className="panel chart-panel"><div className="panel-header"><div><h3>Revenue and profit</h3><p>Monthly performance, NGN millions</p></div></div><div className="empty-panel"><BarChart3 size={22} /><strong>No performance data yet</strong><span>Complete your first sale to see revenue and profit trends.</span></div></article><article className="panel investor-panel"><div className="panel-header"><div><h3>Investor snapshot</h3><p>Generated from workspace records</p></div><span className="status-dot">Waiting</span></div><div className="snapshot-hero"><span>Business value created</span><strong>{money(0)}</strong><small>Appears after sales and landed COGS are recorded</small></div><div className="snapshot-lines"><div><span>Units sold</span><strong>0</strong></div><div><span>Average order value</span><strong>{money(0)}</strong></div><div><span>Gross margin</span><strong>0%</strong></div></div><a className="text-button" href="/reports">Open full investor report <ArrowUpRight size={15} /></a></article></section><section className="lower-grid"><article className="panel activity-panel"><div className="panel-header"><div><h3>Recent activity</h3><p>Sales, stock movements, and operating costs</p></div></div><div className="empty-panel compact"><ReceiptText size={20} /><strong>No activity yet</strong><span>Your real ledger activity will appear here.</span></div></article><article className="panel category-panel"><div className="panel-header"><div><h3>Category margin</h3><p>Profitability by product group</p></div></div><div className="empty-panel compact"><Package size={20} /><strong>No categories yet</strong><span>Add inventory to calculate margins.</span></div></article></section></div></section>
-  </main>;
+  return (
+    <Suspense
+      fallback={
+        <div style={{ display: "grid", placeItems: "center", minHeight: "100vh" }}>
+          <span>Loading workspace…</span>
+        </div>
+      }
+    >
+      <WorkspaceOverviewContent />
+    </Suspense>
+  );
 }

@@ -2,7 +2,6 @@
 
 import {
   Activity,
-  ArrowLeft,
   Building2,
   CircleCheck,
   LoaderCircle,
@@ -12,8 +11,10 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AppShell } from "../../components/AppShell";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
+import { useWorkspace } from "../../lib/workspace-context";
 
 interface BusinessRow {
   id: string;
@@ -33,6 +34,8 @@ interface AdminMetrics {
 }
 
 export default function AdminPage() {
+  const { profile } = useWorkspace();
+
   const [metrics, setMetrics] = useState<AdminMetrics>({
     registeredUsers: 0,
     activeBusinesses: 0,
@@ -42,43 +45,17 @@ export default function AdminPage() {
   const [businesses, setBusinesses] = useState<BusinessRow[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
-  const [isSuperAdmin, setIsSuperAdmin] = useState<boolean | null>(null);
   const [error, setError] = useState("");
+
+  const isSuperAdmin = profile?.platform_role === "SUPER_ADMIN";
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
     const client = getSupabaseBrowserClient();
     if (!client) {
-      setError("Supabase is not configured.");
       setLoading(false);
       return;
     }
-
-    const {
-      data: { user },
-    } = await client.auth.getUser();
-
-    if (!user) {
-      setError("Please sign in with a super admin account.");
-      setLoading(false);
-      return;
-    }
-
-    // Check platform role
-    const { data: profile } = await client
-      .from("profiles")
-      .select("platform_role")
-      .eq("id", user.id)
-      .single();
-
-    const role = profile?.platform_role;
-    if (role !== "SUPER_ADMIN") {
-      setIsSuperAdmin(false);
-      setLoading(false);
-      return;
-    }
-
-    setIsSuperAdmin(true);
 
     try {
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:4000";
@@ -89,15 +66,14 @@ export default function AdminPage() {
       if (res.ok) {
         const json = await res.json();
         setMetrics(json.metrics);
-        setBusinesses(json.businesses ?? []);
+        setBusinesses(json.businesses || []);
         setLoading(false);
         return;
       }
     } catch {
-      // Backend service not running locally; query Supabase directly
+      // Backend service not reachable directly, query Supabase
     }
 
-    // Fallback direct Supabase queries
     const [{ count: userCount }, { count: wsCount }, { count: orderCount }, { data: wsRows }] =
       await Promise.all([
         client.from("profiles").select("*", { count: "exact", head: true }),
@@ -119,20 +95,20 @@ export default function AdminPage() {
       profiles?: { full_name?: string; email?: string } | null;
     }
 
-    const rows: BusinessRow[] = ((wsRows ?? []) as unknown as RawWs[]).map((w) => ({
+    const rows: BusinessRow[] = ((wsRows || []) as unknown as RawWs[]).map((w) => ({
       id: w.id,
       name: w.business_name,
-      owner: w.profiles?.full_name ?? w.profiles?.email ?? "Owner",
-      industry: w.industry_category.replace("_", " "),
+      owner: w.profiles?.full_name || w.profiles?.email || "Owner",
+      industry: (w.industry_category || "").replace("_", " "),
       orders: "—",
       joined: w.created_at ? w.created_at.slice(0, 10) : "—",
       status: w.is_active ? "Active" : "Suspended",
     }));
 
     setMetrics({
-      registeredUsers: userCount ?? 0,
-      activeBusinesses: wsCount ?? 0,
-      transactionsLogged: orderCount ?? 0,
+      registeredUsers: userCount || 0,
+      activeBusinesses: wsCount || 0,
+      transactionsLogged: orderCount || 0,
       systemHealth: "Connected",
     });
     setBusinesses(rows);
@@ -140,8 +116,12 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
-    void loadAdminData();
-  }, [loadAdminData]);
+    if (isSuperAdmin) {
+      void loadAdminData();
+    } else {
+      setLoading(false);
+    }
+  }, [isSuperAdmin, loadAdminData]);
 
   const filtered = useMemo(() => {
     if (!search.trim()) return businesses;
@@ -154,171 +134,140 @@ export default function AdminPage() {
     );
   }, [businesses, search]);
 
-  if (isSuperAdmin === false) {
+  if (!isSuperAdmin && profile) {
     return (
-      <main className="admin-page">
-        <header className="admin-header">
-          <Link className="back-link" href="/">
-            <ArrowLeft size={16} /> Back to workspace
-          </Link>
-          <div className="admin-identity">
-            <ShieldAlert size={16} /> Access restricted
-          </div>
-        </header>
-        <section className="admin-content" style={{ textAlign: "center", paddingTop: 80 }}>
-          <ShieldAlert size={48} style={{ color: "#a55e46", margin: "0 auto 16px" }} />
-          <h1 style={{ fontFamily: "Georgia, serif", fontSize: 28, marginBottom: 10 }}>
+      <AppShell pageTitle="Restricted" pageKicker="Access Control">
+        <div style={{ textAlign: "center", padding: "60px 20px", maxWidth: 500, margin: "0 auto" }}>
+          <ShieldAlert size={44} style={{ color: "var(--danger)", margin: "0 auto 16px" }} />
+          <h2 style={{ fontFamily: "Georgia, serif", fontSize: 24, marginBottom: 8 }}>
             Super Admin Access Required
-          </h1>
-          <p style={{ color: "var(--muted)", maxWidth: 480, margin: "0 auto 24px", fontSize: 13, lineHeight: 1.6 }}>
-            This platform dashboard is restricted to RIA Ledger operators and system founders. Your current profile does not have platform-scale admin privileges.
+          </h2>
+          <p style={{ color: "var(--muted)", fontSize: 13, marginBottom: 20, lineHeight: 1.6 }}>
+            This platform dashboard is restricted to RIA Ledger operators and founders. Your current profile does not have platform-scale admin privileges.
           </p>
-          <Link className="primary-button" href="/" style={{ textDecoration: "none", display: "inline-flex" }}>
+          <Link className="primary-button" href="/">
             Return to your workspace
           </Link>
-        </section>
-      </main>
+        </div>
+      </AppShell>
     );
   }
 
   return (
-    <main className="admin-page">
-      <header className="admin-header">
-        <Link className="back-link" href="/">
-          <ArrowLeft size={16} /> Back to workspace
-        </Link>
-        <div className="admin-identity">
-          <ShieldCheck size={16} /> Founder control plane
+    <AppShell
+      pageTitle="Platform Scale Administration"
+      pageKicker="Founder Control Plane"
+      actions={
+        <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--teal)", fontSize: 13, fontWeight: 600 }}>
+          <ShieldCheck size={16} /> SUPER_ADMIN
         </div>
-      </header>
-      <section className="admin-content">
-        <div className="admin-title">
-          <div>
-            <span className="section-kicker">Platform administration</span>
-            <h1>RIA Ledger at platform scale</h1>
-            <p>
-              Monitor adoption, workspace activity, and system health without exposing private customer records.
-            </p>
+      }
+    >
+      <section className="metric-grid">
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Registered users</span>
+            <span className="metric-icon teal"><Users size={17} /></span>
           </div>
-          <span className="admin-role">SUPER_ADMIN</span>
-        </div>
+          <strong>{metrics.registeredUsers}</strong>
+          <div className="metric-note">
+            <span>Profiles initialized in Supabase</span>
+          </div>
+        </article>
 
-        {error && (
-          <p className="login-error" role="alert" style={{ marginBottom: 20 }}>
-            {error}
-          </p>
-        )}
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Active businesses</span>
+            <span className="metric-icon blue"><Building2 size={17} /></span>
+          </div>
+          <strong>{metrics.activeBusinesses}</strong>
+          <div className="metric-note">
+            <span>Tenants with isolated ledgers</span>
+          </div>
+        </article>
 
-        <div className="admin-metrics">
-          <div>
-            <Users size={18} />
-            <span>
-              Registered users
-              <strong>{metrics.registeredUsers}</strong>
-              <small>Profiles in Supabase</small>
-            </span>
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Transactions logged</span>
+            <span className="metric-icon ochre"><Activity size={17} /></span>
           </div>
-          <div>
-            <Building2 size={18} />
-            <span>
-              Active businesses
-              <strong>{metrics.activeBusinesses}</strong>
-              <small>Workspaces initialized</small>
-            </span>
+          <strong>{metrics.transactionsLogged}</strong>
+          <div className="metric-note">
+            <span>Auditable sales orders platform-wide</span>
           </div>
-          <div>
-            <Activity size={18} />
-            <span>
-              Transactions logged
-              <strong>{metrics.transactionsLogged}</strong>
-              <small>Auditable sales orders</small>
-            </span>
-          </div>
-          <div>
-            <CircleCheck size={18} />
-            <span>
-              System health
-              <strong>{metrics.systemHealth}</strong>
-              <small>Live service check</small>
-            </span>
-          </div>
-        </div>
+        </article>
 
-        <section className="admin-panel">
-          <div className="admin-panel-heading">
-            <div>
-              <h2>All businesses</h2>
-              <p>Platform adoption directory, not customer data</p>
-            </div>
-            <div className="admin-search">
-              <Search size={15} />
-              <input
-                placeholder="Search business, owner, or industry"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Database status</span>
+            <span className="metric-icon rose"><CircleCheck size={17} /></span>
           </div>
-
-          {loading ? (
-            <div className="empty-panel">
-              <LoaderCircle size={22} className="spin" />
-              <strong>Loading platform adoption data…</strong>
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="empty-panel">
-              <Building2 size={22} />
-              <strong>{search ? "No matching businesses" : "No businesses yet"}</strong>
-              <span>
-                {search
-                  ? "Try adjusting your search query."
-                  : "New workspaces will appear here after owners complete onboarding."}
-              </span>
-            </div>
-          ) : (
-            <div className="admin-table-wrap">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th>Business</th>
-                    <th>Owner</th>
-                    <th>Industry</th>
-                    <th>Orders</th>
-                    <th>Date joined</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((business) => (
-                    <tr key={business.id}>
-                      <td>
-                        <strong>{business.name}</strong>
-                      </td>
-                      <td>{business.owner}</td>
-                      <td>{business.industry}</td>
-                      <td>{business.orders}</td>
-                      <td>{business.joined}</td>
-                      <td>
-                        <span className="admin-status">
-                          <i />
-                          {business.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-
-        <div className="admin-privacy">
-          <ShieldCheck size={16} />
-          <span>
-            <strong>Privacy guardrail</strong> Customer lists, customer contacts, and business-level financial details remain hidden from this console unless support access is explicitly granted.
-          </span>
-        </div>
+          <strong style={{ color: "var(--teal)" }}>{metrics.systemHealth}</strong>
+          <div className="metric-note">
+            <span>PostgreSQL session pooler healthy</span>
+          </div>
+        </article>
       </section>
-    </main>
+
+      <section className="panel" style={{ padding: 0 }}>
+        <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Business Adoption Directory</h3>
+            <p style={{ color: "var(--muted)", fontSize: 12 }}>Platform-wide tenants (customer contacts remain private)</p>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, border: "1px solid var(--line)", borderRadius: 6, padding: "0 10px", background: "#fff", width: 300 }}>
+            <Search size={15} style={{ color: "var(--muted)" }} />
+            <input
+              style={{ border: 0, padding: "8px 0", outline: 0, fontSize: 13, width: "100%" }}
+              placeholder="Search business or owner…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="empty-panel compact">
+            <LoaderCircle size={20} className="spin" />
+            <span>Loading platform directory…</span>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="empty-panel compact">
+            <Building2 size={24} style={{ color: "var(--teal)" }} />
+            <strong>No businesses found</strong>
+            <span>Workspaces will appear here after onboarding.</span>
+          </div>
+        ) : (
+          <div className="table-wrapper">
+            <table className="app-table">
+              <thead>
+                <tr>
+                  <th>Business name</th>
+                  <th>Owner</th>
+                  <th>Industry</th>
+                  <th>Date joined</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((b) => (
+                  <tr key={b.id}>
+                    <td>
+                      <strong style={{ fontSize: 14 }}>{b.name}</strong>
+                    </td>
+                    <td>{b.owner}</td>
+                    <td>{b.industry}</td>
+                    <td>{b.joined}</td>
+                    <td>
+                      <span className="stock-badge healthy">{b.status}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </AppShell>
   );
 }

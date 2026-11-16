@@ -2,19 +2,22 @@
 
 import {
   AlertTriangle,
-  ArrowLeft,
-  ChevronDown,
+  ArrowUpDown,
+  CheckCircle2,
+  DollarSign,
   Filter,
   LoaderCircle,
   Package,
   Plus,
   Search,
   SlidersHorizontal,
+  TrendingUp,
   X,
 } from "lucide-react";
-import Link from "next/link";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import React, { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { AppShell } from "../../components/AppShell";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
+import { useWorkspace } from "../../lib/workspace-context";
 
 interface InventoryItem {
   id: string;
@@ -22,111 +25,208 @@ interface InventoryItem {
   name: string;
   category: string;
   stock_on_hand: number;
-  weighted_avg_cost: number;
-  selling_price: number;
+  weighted_avg_cost: number; // in Kobo
+  selling_price: number;     // in Kobo
   reorder_level: number;
+  created_at: string;
 }
 
-function kobo(val: number) {
-  return `NGN ${(val / 100).toLocaleString("en-NG", { minimumFractionDigits: 0 })}`;
+const CATEGORY_SUGGESTIONS = [
+  "Fashion & Luxury",
+  "Watches & Jewelry",
+  "Footwear",
+  "Apparel & Clothing",
+  "Bags & Accessories",
+  "Cosmetics & Perfumes",
+  "Electronics",
+  "Automotive Parts",
+  "General Merchandise",
+];
+
+function formatNaira(kobo: number, currency = "NGN") {
+  const naira = kobo / 100;
+  return `${currency} ${naira.toLocaleString("en-NG", { minimumFractionDigits: 0 })}`;
 }
 
 export default function InventoryPage() {
+  const { workspaceId, currency, isLoading: wsLoading } = useWorkspace();
+
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
-  const [workspaceId] = useState(() =>
-    typeof window === "undefined" ? "" : localStorage.getItem("ria-ledger-active-workspace") ?? ""
-  );
-  const [showForm, setShowForm] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [successNotice, setSuccessNotice] = useState("");
+
+  // Modal / Form state
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
-  const [category, setCategory] = useState("");
-  const [sellingPrice, setSellingPrice] = useState("");
+  const [category, setCategory] = useState("Fashion & Luxury");
+  const [costPriceNaira, setCostPriceNaira] = useState("");
+  const [sellingPriceNaira, setSellingPriceNaira] = useState("");
+  const [quantity, setQuantity] = useState("1");
   const [reorderLevel, setReorderLevel] = useState("2");
-  const [error, setError] = useState("");
-  const [isSaving, setIsSaving] = useState(false);
+
+  // Filter state
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("ALL");
-  const [selectedStatus, setSelectedStatus] = useState("ALL");
+  const [filterCategory, setFilterCategory] = useState("ALL");
+  const [filterStatus, setFilterStatus] = useState("ALL");
 
-  async function loadInventory(id: string) {
-    const client = getSupabaseBrowserClient();
-    if (!client) return;
-    const { data, error: loadError } = await client
-      .from("catalog_items")
-      .select("id, sku, name, category, stock_on_hand, weighted_avg_cost, selling_price, reorder_level")
-      .eq("workspace_id", id)
-      .eq("is_active", true)
-      .order("created_at", { ascending: false });
-    if (loadError) setError(loadError.message);
-    else setInventory((data ?? []) as InventoryItem[]);
-  }
-
-  useEffect(() => {
-    if (!workspaceId) return;
-    let cancelled = false;
-    const client = getSupabaseBrowserClient();
-    if (!client) return;
-    void client
-      .from("catalog_items")
-      .select("id, sku, name, category, stock_on_hand, weighted_avg_cost, selling_price, reorder_level")
-      .eq("workspace_id", workspaceId)
-      .eq("is_active", true)
-      .order("created_at", { ascending: false })
-      .then(({ data, error: loadError }: { data: InventoryItem[] | null; error: { message: string } | null }) => {
-        if (cancelled) return;
-        if (loadError) setError(loadError.message);
-        else setInventory((data ?? []) as InventoryItem[]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [workspaceId]);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
+  const loadInventory = useCallback(async () => {
     if (!workspaceId) {
-      setError("Create or select a workspace before adding products.");
+      setLoading(false);
       return;
     }
+    setLoading(true);
     const client = getSupabaseBrowserClient();
     if (!client) {
-      setError("Supabase is not configured in the frontend environment.");
+      setError("Supabase is not configured.");
+      setLoading(false);
       return;
     }
-    setIsSaving(true);
-    const { error: insertError } = await client.from("catalog_items").insert({
-      workspace_id: workspaceId,
-      sku: sku.trim(),
-      name: name.trim(),
-      category: category.trim(),
-      selling_price: Number(sellingPrice.replace(/[^0-9]/g, "") || 0),
-      reorder_level: Number(reorderLevel || 2),
-    });
-    if (insertError) {
-      setError(insertError.message);
+
+    const { data, error: loadError } = await client
+      .from("catalog_items")
+      .select("id, sku, name, category, stock_on_hand, weighted_avg_cost, selling_price, reorder_level, created_at")
+      .eq("workspace_id", workspaceId)
+      .eq("is_active", true)
+      .order("created_at", { ascending: false });
+
+    if (loadError) {
+      setError(loadError.message);
     } else {
-      setName("");
-      setSku("");
-      setCategory("");
-      setSellingPrice("");
-      setReorderLevel("2");
-      setShowForm(false);
-      await loadInventory(workspaceId);
+      setInventory((data ?? []) as InventoryItem[]);
     }
+    setLoading(false);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    void loadInventory();
+  }, [loadInventory]);
+
+  // Live Unit Economics Calculation for Modal
+  const costNaira = Number(costPriceNaira.replace(/[^0-9.]/g, "") || 0);
+  const sellNaira = Number(sellingPriceNaira.replace(/[^0-9.]/g, "") || 0);
+  const countUnits = Number(quantity.replace(/[^0-9.]/g, "") || 0);
+  const profitPerUnit = Math.max(0, sellNaira - costNaira);
+  const marginPercent = sellNaira > 0 ? ((profitPerUnit / sellNaira) * 100).toFixed(1) : "0";
+  const totalStockInvestment = costNaira * countUnits;
+  const potentialTotalRevenue = sellNaira * countUnits;
+  const potentialGrossProfit = profitPerUnit * countUnits;
+
+  async function handleAddProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setSuccessNotice("");
+
+    if (!workspaceId) {
+      setError("No active workspace found. Please select or create a workspace.");
+      return;
+    }
+    if (!name.trim()) {
+      setError("Please enter a product name.");
+      return;
+    }
+    if (sellNaira < 0) {
+      setError("Selling price must be valid.");
+      return;
+    }
+
+    setIsSaving(true);
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setError("Supabase is not configured.");
+      setIsSaving(false);
+      return;
+    }
+
+    const costKobo = Math.round(costNaira * 100);
+    const sellKobo = Math.round(sellNaira * 100);
+    const finalSku = sku.trim() || `SKU-${Date.now().toString().slice(-6)}`;
+    const finalQty = Math.max(0, countUnits);
+    const finalReorder = Math.max(0, Number(reorderLevel || 2));
+
+    // 1. Insert product into catalog
+    const { data: item, error: itemError } = await client
+      .from("catalog_items")
+      .insert({
+        workspace_id: workspaceId,
+        sku: finalSku,
+        name: name.trim(),
+        category: category.trim() || "General Merchandise",
+        stock_on_hand: finalQty,
+        weighted_avg_cost: costKobo,
+        selling_price: sellKobo,
+        reorder_level: finalReorder,
+      })
+      .select("id")
+      .single();
+
+    if (itemError || !item) {
+      setError(itemError?.message || "Failed to create product.");
+      setIsSaving(false);
+      return;
+    }
+
+    // 2. If initial stock & cost were specified, log the opening sourcing batch
+    if (finalQty > 0 && costKobo > 0) {
+      const batchCode = `OPENING-${Date.now().toString().slice(-6)}`;
+      const { data: batch } = await client
+        .from("procurement_batches")
+        .insert({
+          workspace_id: workspaceId,
+          batch_code: batchCode,
+          purchase_date: new Date().toISOString().slice(0, 10),
+          supplier_or_market: "Initial Stock In",
+          logistics_cost: 0,
+          allocation_mode: "EQUAL_UNIT",
+        })
+        .select("id")
+        .single();
+
+      if (batch) {
+        await client.from("procurement_items").insert({
+          batch_id: batch.id,
+          item_id: item.id,
+          quantity: finalQty,
+          raw_unit_cost: costKobo,
+          allocated_logistics_unit: 0,
+          final_landed_unit_cost: costKobo,
+        });
+      }
+    }
+
+    setSuccessNotice(`"${name}" was successfully added to inventory!`);
+    setName("");
+    setSku("");
+    setCostPriceNaira("");
+    setSellingPriceNaira("");
+    setQuantity("1");
+    setReorderLevel("2");
+    setShowAddModal(false);
     setIsSaving(false);
+
+    await loadInventory();
   }
 
   // Categories list
-  const categories = useMemo(() => {
+  const existingCategories = useMemo(() => {
     const set = new Set(inventory.map((item) => item.category).filter(Boolean));
     return Array.from(set);
   }, [inventory]);
 
-  // Computed metrics
-  const inventoryAtWac = useMemo(() => {
+  // Total valuation at WAC
+  const totalStockAtWac = useMemo(() => {
     return inventory.reduce(
       (sum, item) => sum + Number(item.stock_on_hand || 0) * Number(item.weighted_avg_cost || 0),
+      0
+    );
+  }, [inventory]);
+
+  // Total estimated retail value
+  const totalRetailValue = useMemo(() => {
+    return inventory.reduce(
+      (sum, item) => sum + Number(item.stock_on_hand || 0) * Number(item.selling_price || 0),
       0
     );
   }, [inventory]);
@@ -137,8 +237,8 @@ export default function InventoryPage() {
     ).length;
   }, [inventory]);
 
-  // Filtered inventory
-  const filteredInventory = useMemo(() => {
+  // Filtered inventory list
+  const filteredList = useMemo(() => {
     return inventory.filter((item) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -148,273 +248,450 @@ export default function InventoryPage() {
           item.category.toLowerCase().includes(q);
         if (!matches) return false;
       }
-      if (selectedCategory !== "ALL" && item.category !== selectedCategory) {
+      if (filterCategory !== "ALL" && item.category !== filterCategory) {
         return false;
       }
-      if (selectedStatus === "OUT") {
-        return Number(item.stock_on_hand) === 0;
+      if (filterStatus === "HEALTHY") {
+        return Number(item.stock_on_hand) > Number(item.reorder_level);
       }
-      if (selectedStatus === "LOW") {
+      if (filterStatus === "LOW") {
         return Number(item.stock_on_hand) > 0 && Number(item.stock_on_hand) <= Number(item.reorder_level);
       }
-      if (selectedStatus === "HEALTHY") {
-        return Number(item.stock_on_hand) > Number(item.reorder_level);
+      if (filterStatus === "OUT") {
+        return Number(item.stock_on_hand) === 0;
       }
       return true;
     });
-  }, [inventory, searchQuery, selectedCategory, selectedStatus]);
+  }, [inventory, searchQuery, filterCategory, filterStatus]);
 
   return (
-    <main className="inventory-page">
-      <header className="inventory-header">
-        <Link className="back-link" href={workspaceId ? `/dashboard/${workspaceId}/overview` : "/"}>
-          <ArrowLeft size={16} /> Back to overview
-        </Link>
-        <div className="inventory-actions">
-          <button
-            className="primary-button"
-            onClick={() => setShowForm((visible) => !visible)}
-            type="button"
-          >
-            {showForm ? <X size={17} /> : <Plus size={17} />}
-            {showForm ? "Cancel" : "Add product"}
+    <AppShell
+      pageTitle="Inventory & Products"
+      pageKicker="Stock & Landed Cost"
+      actions={
+        <button
+          className="primary-button"
+          type="button"
+          onClick={() => setShowAddModal(true)}
+        >
+          <Plus size={16} /> Add new product
+        </button>
+      }
+    >
+      {/* Success Banner */}
+      {successNotice && (
+        <div style={{ background: "#edf7f4", border: "1px solid #b7eee5", padding: "12px 18px", borderRadius: 8, marginBottom: 20, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--teal-dark)" }}>
+            <CheckCircle2 size={18} />
+            <strong>{successNotice}</strong>
+          </div>
+          <button type="button" onClick={() => setSuccessNotice("")} style={{ background: "none", border: 0, color: "var(--muted)" }}>
+            <X size={15} />
           </button>
         </div>
-      </header>
+      )}
 
-      <section className="inventory-content">
-        <div className="inventory-title">
-          <div>
-            <span className="section-kicker">Catalog and stock</span>
-            <h1>Inventory</h1>
-            <p>Products are loaded from your active Supabase workspace.</p>
-          </div>
-          <div className="stock-summary">
+      {/* KPI Overview Grid */}
+      <section className="metric-grid">
+        <article className="metric-card">
+          <div className="metric-heading">
             <span>Inventory at WAC</span>
-            <strong>{kobo(inventoryAtWac)}</strong>
-            <small>{inventory.length} products currently registered</small>
+            <span className="metric-icon teal"><DollarSign size={17} /></span>
           </div>
-        </div>
-
-        {showForm && (
-          <form className="inventory-add-form" onSubmit={handleSubmit}>
-            <div>
-              <strong>Add product</strong>
-              <span>Money values are stored in Kobo.</span>
-            </div>
-            <label>
-              Product name
-              <input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                placeholder="e.g. Signature watch"
-              />
-            </label>
-            <label>
-              SKU
-              <input
-                value={sku}
-                onChange={(event) => setSku(event.target.value)}
-                required
-                placeholder="e.g. SKU-001"
-              />
-            </label>
-            <label>
-              Category
-              <input
-                value={category}
-                onChange={(event) => setCategory(event.target.value)}
-                required
-                placeholder="e.g. Watches"
-              />
-            </label>
-            <label>
-              Selling price (Kobo)
-              <input
-                value={sellingPrice}
-                onChange={(event) => setSellingPrice(event.target.value.replace(/[^0-9]/g, ""))}
-                required
-                inputMode="numeric"
-                placeholder="0"
-              />
-              {sellingPrice && <small>= {kobo(Number(sellingPrice))}</small>}
-            </label>
-            <label>
-              Reorder level (units)
-              <input
-                type="number"
-                min="0"
-                value={reorderLevel}
-                onChange={(event) => setReorderLevel(event.target.value)}
-                placeholder="2"
-              />
-            </label>
-            <button className="primary-button" disabled={isSaving} type="submit">
-              {isSaving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}
-              {isSaving ? "Saving…" : "Save product"}
-            </button>
-          </form>
-        )}
-
-        {error && (
-          <p className="login-error inventory-error" role="alert">
-            {error}
-          </p>
-        )}
-
-        <div className="inventory-metrics">
-          <div>
-            <Package size={18} />
-            <span>
-              Active products
-              <strong>{inventory.length}</strong>
-            </span>
+          <strong>{formatNaira(totalStockAtWac, currency)}</strong>
+          <div className="metric-note">
+            <span>Total landed capital locked in stock</span>
           </div>
-          <div>
-            <SlidersHorizontal size={18} />
-            <span>
-              Low-stock alerts
-              <strong style={{ color: lowStockCount > 0 ? "#aa7417" : "inherit" }}>
-                {lowStockCount}
-              </strong>
-            </span>
-          </div>
-          <div>
-            <span className="metric-pulse" />
-            <span>
-              Workspace
-              <strong>{workspaceId ? "Connected" : "Not selected"}</strong>
-            </span>
-          </div>
-        </div>
+        </article>
 
-        <section className="inventory-panel">
-          <div className="inventory-toolbar">
-            <div className="search-box">
-              <Search size={16} />
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Expected retail value</span>
+            <span className="metric-icon blue"><TrendingUp size={17} /></span>
+          </div>
+          <strong>{formatNaira(totalRetailValue, currency)}</strong>
+          <div className="metric-note">
+            <span>Potential revenue if sold at list price</span>
+          </div>
+        </article>
+
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Active products</span>
+            <span className="metric-icon ochre"><Package size={17} /></span>
+          </div>
+          <strong>{inventory.length}</strong>
+          <div className="metric-note">
+            <span>Unique catalog SKUs registered</span>
+          </div>
+        </article>
+
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Low stock alert</span>
+            <span className="metric-icon rose"><AlertTriangle size={17} /></span>
+          </div>
+          <strong style={{ color: lowStockCount > 0 ? "var(--danger)" : "inherit" }}>
+            {lowStockCount}
+          </strong>
+          <div className="metric-note">
+            <span>Products at or below reorder level</span>
+          </div>
+        </article>
+      </section>
+
+      {/* Main Panel */}
+      <section className="panel" style={{ padding: 0 }}>
+        {/* Toolbar */}
+        <div style={{ display: "flex", gap: 12, padding: "16px 20px", borderBottom: "1px solid var(--line)", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", gap: 10, flex: "1 1 320px", alignItems: "center" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, border: "1px solid var(--line)", borderRadius: 6, padding: "0 12px", background: "#fff", flex: 1 }}>
+              <Search size={16} style={{ color: "var(--muted)" }} />
               <input
-                aria-label="Search inventory"
-                placeholder="Search by product, SKU, or category"
+                style={{ border: 0, padding: "9px 0", outline: 0, width: "100%", fontSize: 13 }}
+                placeholder="Search products by name, SKU, or category…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
               {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  style={{ background: "none", border: 0, color: "var(--muted)", cursor: "pointer" }}
-                >
+                <button type="button" onClick={() => setSearchQuery("")} style={{ background: "none", border: 0, color: "var(--muted)", cursor: "pointer" }}>
                   <X size={14} />
                 </button>
               )}
             </div>
+          </div>
 
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <select
-              aria-label="Filter category"
-              className="filter-button"
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
+              style={{ padding: "8px 12px", border: "1px solid var(--line)", borderRadius: 6, background: "#fff", fontSize: 13 }}
+              value={filterCategory}
+              onChange={(e) => setFilterCategory(e.target.value)}
             >
               <option value="ALL">All categories</option>
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
+              {existingCategories.map((c) => (
+                <option key={c} value={c}>{c}</option>
               ))}
             </select>
 
             <select
-              aria-label="Filter status"
-              className="filter-button"
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
+              style={{ padding: "8px 12px", border: "1px solid var(--line)", borderRadius: 6, background: "#fff", fontSize: 13 }}
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
             >
-              <option value="ALL">All statuses</option>
+              <option value="ALL">All stock status</option>
               <option value="HEALTHY">In stock</option>
-              <option value="LOW">Low stock</option>
+              <option value="LOW">Low stock alert</option>
               <option value="OUT">Out of stock</option>
             </select>
           </div>
+        </div>
 
-          {filteredInventory.length === 0 ? (
-            <div className="empty-panel">
-              <Package size={22} />
-              <strong>{searchQuery || selectedCategory !== "ALL" || selectedStatus !== "ALL" ? "No matching products found" : "No inventory records yet"}</strong>
-              <span>
-                {searchQuery || selectedCategory !== "ALL" || selectedStatus !== "ALL"
-                  ? "Try adjusting your filters or search keywords."
-                  : "Add your first product to begin tracking WAC and stock."}
-              </span>
-            </div>
-          ) : (
-            <div className="inventory-table-wrap">
-              <table className="inventory-table">
-                <thead>
-                  <tr>
-                    <th>Product</th>
-                    <th>Category</th>
-                    <th>On hand</th>
-                    <th>Weighted avg cost</th>
-                    <th>Selling price</th>
-                    <th>Margin</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredInventory.map((item) => {
-                    const margin =
-                      item.selling_price > 0
-                        ? `${(((item.selling_price - item.weighted_avg_cost) / item.selling_price) * 100).toFixed(1)}%`
-                        : "—";
-
-                    const isOutOfStock = Number(item.stock_on_hand) === 0;
-                    const isLowStock =
-                      !isOutOfStock && Number(item.stock_on_hand) <= Number(item.reorder_level);
-
-                    return (
-                      <tr key={item.id}>
-                        <td>
-                          <strong>{item.name}</strong>
-                          <span>{item.sku}</span>
-                        </td>
-                        <td>{item.category}</td>
-                        <td>
-                          <strong>{item.stock_on_hand}</strong>
-                          {isLowStock && (
-                            <small style={{ color: "#aa7417", display: "block" }}>
-                              Reorder at {item.reorder_level}
-                            </small>
-                          )}
-                        </td>
-                        <td>{kobo(item.weighted_avg_cost)}</td>
-                        <td>{kobo(item.selling_price)}</td>
-                        <td className="margin-value">{margin}</td>
-                        <td>
-                          {isOutOfStock ? (
-                            <span className="stock-status critical">Out of stock</span>
-                          ) : isLowStock ? (
-                            <span className="stock-status reorder">Low stock</span>
-                          ) : (
-                            <span className="stock-status healthy">In stock</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <div className="inventory-footer">
-            <span>{filteredInventory.length} of {inventory.length} records shown</span>
-            <button className="text-button" onClick={() => setShowForm(true)} type="button">
-              Add product <Plus size={15} />
+        {/* Content / Table */}
+        {loading ? (
+          <div className="empty-panel">
+            <LoaderCircle size={24} className="spin" />
+            <strong>Loading catalog inventory…</strong>
+          </div>
+        ) : filteredList.length === 0 ? (
+          <div className="empty-panel" style={{ padding: "48px 24px" }}>
+            <Package size={36} style={{ color: "var(--teal)" }} />
+            <strong style={{ fontSize: 19 }}>
+              {searchQuery || filterCategory !== "ALL" || filterStatus !== "ALL"
+                ? "No products match your filter"
+                : "No products in this workspace yet"}
+            </strong>
+            <span style={{ fontSize: 13, marginTop: 4 }}>
+              {searchQuery || filterCategory !== "ALL" || filterStatus !== "ALL"
+                ? "Try clearing your filters or search keywords."
+                : "Add your first product with its cost price, selling price, and stock count."}
+            </span>
+            <button
+              className="primary-button"
+              type="button"
+              style={{ marginTop: 16 }}
+              onClick={() => setShowAddModal(true)}
+            >
+              <Plus size={16} /> Add product now
             </button>
           </div>
-        </section>
+        ) : (
+          <div className="table-wrapper">
+            <table className="app-table">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Category</th>
+                  <th>Stock on hand</th>
+                  <th>Cost price (WAC)</th>
+                  <th>Selling price</th>
+                  <th>Unit profit</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredList.map((item) => {
+                  const cost = item.weighted_avg_cost / 100;
+                  const price = item.selling_price / 100;
+                  const profit = price - cost;
+                  const margin = price > 0 ? ((profit / price) * 100).toFixed(1) : "0";
+
+                  const isOut = Number(item.stock_on_hand) === 0;
+                  const isLow = !isOut && Number(item.stock_on_hand) <= Number(item.reorder_level);
+
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <strong style={{ display: "block", fontSize: 14 }}>{item.name}</strong>
+                        <span style={{ color: "var(--muted)", fontSize: 11.5 }}>{item.sku}</span>
+                      </td>
+                      <td>
+                        <span style={{ background: "#f2f0ea", padding: "3px 8px", borderRadius: 4, fontSize: 12 }}>
+                          {item.category}
+                        </span>
+                      </td>
+                      <td>
+                        <strong style={{ fontSize: 15 }}>{item.stock_on_hand}</strong>
+                        {isLow && (
+                          <small style={{ color: "#aa7417", display: "block", fontSize: 11 }}>
+                            Reorder alert (≤ {item.reorder_level})
+                          </small>
+                        )}
+                      </td>
+                      <td>
+                        <strong>{formatNaira(item.weighted_avg_cost, currency)}</strong>
+                      </td>
+                      <td>
+                        <strong style={{ color: "var(--ink)" }}>
+                          {formatNaira(item.selling_price, currency)}
+                        </strong>
+                      </td>
+                      <td>
+                        <div style={{ color: profit >= 0 ? "var(--teal)" : "var(--danger)", fontWeight: 600 }}>
+                          {currency} {profit.toLocaleString("en-NG")}
+                          <small style={{ display: "block", fontWeight: 400, color: "var(--muted)", fontSize: 11 }}>
+                            {margin}% margin
+                          </small>
+                        </div>
+                      </td>
+                      <td>
+                        {isOut ? (
+                          <span className="stock-badge danger">Out of stock</span>
+                        ) : isLow ? (
+                          <span className="stock-badge warning">Low stock</span>
+                        ) : (
+                          <span className="stock-badge healthy">In stock</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Footer info */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 20px", borderTop: "1px solid var(--line)", fontSize: 12, color: "var(--muted)" }}>
+          <span>Showing {filteredList.length} of {inventory.length} items</span>
+          <button
+            type="button"
+            className="outline-button"
+            style={{ padding: "6px 12px", fontSize: 12 }}
+            onClick={() => setShowAddModal(true)}
+          >
+            <Plus size={14} /> Add another product
+          </button>
+        </div>
       </section>
-    </main>
+
+      {/* ── EASY ADD PRODUCT MODAL ── */}
+      {showAddModal && (
+        <div className="modal-overlay" onClick={() => setShowAddModal(false)}>
+          <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h3>Add New Product to Inventory</h3>
+                <p>Record what you bought, your purchase cost, and your selling price.</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setShowAddModal(false)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddProduct}>
+              {error && (
+                <p className="login-error" style={{ marginBottom: 14 }} role="alert">
+                  {error}
+                </p>
+              )}
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div className="form-group">
+                  <label>
+                    Product name *
+                  </label>
+                  <input
+                    placeholder="e.g. Designer Slim-fit Tuxedo, Rolex Submariner"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                  <div className="form-group">
+                    <label>
+                      Category
+                    </label>
+                    <input
+                      list="category-options"
+                      placeholder="e.g. Watches, Clothing"
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value)}
+                      required
+                    />
+                    <datalist id="category-options">
+                      {CATEGORY_SUGGESTIONS.map((cat) => (
+                        <option key={cat} value={cat} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div className="form-group">
+                    <label>
+                      SKU / Item code <small>(auto-generated if empty)</small>
+                    </label>
+                    <input
+                      placeholder="e.g. WTC-001"
+                      value={sku}
+                      onChange={(e) => setSku(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {/* Pricing & Stock Grid */}
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+                  <div className="form-group">
+                    <label>
+                      Cost price ({currency}) *
+                      <small style={{ display: "block" }}>How much you bought it</small>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="e.g. 25000"
+                      value={costPriceNaira}
+                      onChange={(e) => setCostPriceNaira(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label>
+                      Selling price ({currency}) *
+                      <small style={{ display: "block" }}>How much you sell it</small>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="e.g. 45000"
+                      value={sellingPriceNaira}
+                      onChange={(e) => setSellingPriceNaira(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label>
+                      Quantity bought *
+                      <small style={{ display: "block" }}>Units on hand now</small>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="1"
+                      value={quantity}
+                      onChange={(e) => setQuantity(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                {/* Live Unit Economics Preview Banner */}
+                {(sellNaira > 0 || costNaira > 0) && (
+                  <div className="profit-preview-banner">
+                    <div>
+                      <strong>
+                        Profit per unit: {currency} {profitPerUnit.toLocaleString("en-NG")} ({marginPercent}% margin)
+                      </strong>
+                      <span>
+                        {countUnits > 0
+                          ? `Total stock investment: ${currency} ${totalStockInvestment.toLocaleString("en-NG")}`
+                          : "Enter count to see total investment"}
+                      </span>
+                    </div>
+
+                    <div className="profit-preview-stats">
+                      <div>
+                        <span>Expected revenue</span>
+                        <strong>{currency} {potentialTotalRevenue.toLocaleString("en-NG")}</strong>
+                      </div>
+                      <div>
+                        <span>Gross profit</span>
+                        <strong style={{ color: "var(--teal-dark)" }}>
+                          +{currency} {potentialGrossProfit.toLocaleString("en-NG")}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label>
+                    Reorder alert level <small>(units)</small>
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="2"
+                    value={reorderLevel}
+                    onChange={(e) => setReorderLevel(e.target.value)}
+                  />
+                  <small style={{ color: "var(--muted)", fontSize: 11 }}>
+                    You will be alerted when remaining stock falls to or below this number.
+                  </small>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 22, paddingTop: 16, borderTop: "1px solid var(--line)" }}>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => setShowAddModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={isSaving}
+                >
+                  {isSaving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}
+                  {isSaving ? "Saving product…" : "Save to inventory"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </AppShell>
   );
 }
