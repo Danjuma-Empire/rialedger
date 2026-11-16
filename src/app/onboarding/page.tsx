@@ -60,6 +60,7 @@ export default function OnboardingPage() {
       }
     }
     localStorage.setItem("ria-ledger-active-workspace", workspace.id);
+    document.cookie = `ria-active-workspace=${workspace.id}; path=/; max-age=31536000; SameSite=Lax`;
     router.push(`/dashboard/${workspace.id}/overview`);
   }
 

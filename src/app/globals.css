@@ -80,3 +80,85 @@ h1, h2, h3, p { margin: 0; }.topbar h1 { font-family: Georgia, serif; font-size:
 
 .customers-page { min-height: 100vh; background: var(--canvas); }.customers-header { display: flex; justify-content: space-between; align-items: center; padding: 25px 7vw; border-bottom: 1px solid var(--line); background: var(--surface); }.customers-content { max-width: 1150px; margin: 0 auto; padding: 48px 30px 70px; }.customers-title { display: flex; justify-content: space-between; align-items: end; margin-bottom: 29px; }.customers-title h1 { font-family: Georgia, serif; font-size: 34px; font-weight: 400; margin-top: 7px; }.customers-title p { color: var(--muted); font-size: 12px; margin-top: 8px; }.customer-count { display: flex; gap: 10px; align-items: center; color: var(--teal); border-left: 2px solid var(--teal); padding-left: 13px; }.customer-count span, .customer-count strong { display: block; }.customer-count span { color: var(--muted); font-size: 10px; }.customer-count strong { color: var(--ink); font-family: Georgia, serif; font-size: 19px; font-weight: 400; margin-top: 5px; }.customer-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }.customer-metrics > div { background: #e6f1ee; padding: 17px 19px; }.customer-metrics span, .customer-metrics strong { display: block; }.customer-metrics span { color: #60736d; font-size: 10px; }.customer-metrics strong { color: var(--ink); font-size: 18px; margin-top: 6px; }.customers-panel { background: var(--surface); border: 1px solid var(--line); }.customers-toolbar { display: flex; gap: 9px; padding: 17px 20px; border-bottom: 1px solid var(--line); }.customers-table-wrap { overflow-x: auto; }.customers-table { width: 100%; min-width: 760px; border-collapse: collapse; text-align: left; }.customers-table th, .customers-table td { padding: 14px 18px; border-bottom: 1px solid #efede7; font-size: 11px; }.customers-table th { color: var(--muted); background: #fbfaf6; font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: .08em; }.customers-table td:first-child strong, .customers-table td:first-child span { display: block; }.customers-table td:first-child span { color: var(--muted); font-size: 10px; margin-top: 4px; }.customer-status { display: inline-block; padding: 5px 8px; font-size: 10px; }.customer-status.clear { color: #28715f; background: #e2f1e8; }.customer-status.outstanding { color: #976515; background: #f8efd9; }.outstanding-value { color: #a55e46; font-weight: 600; }.clear-value { color: var(--muted); }.customers-table .icon-button { padding: 5px; }
 @media (max-width: 760px) { .customers-header, .customers-title { align-items: start; flex-direction: column; gap: 20px; }.customers-header { padding: 20px 18px; }.customers-header .primary-button { width: 100%; justify-content: center; }.customers-content { padding: 33px 18px 50px; }.customers-title h1 { font-size: 29px; }.customer-metrics { grid-template-columns: 1fr; }.customers-toolbar { flex-wrap: wrap; }.customers-toolbar .search-box { flex-basis: 100%; } }
+
+/* ── Spin animation (used by LoaderCircle icons) ───────────────────────── */
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 0.8s linear infinite; }
+
+/* ── Dashboard activity list ───────────────────────────────────────────── */
+.activity-list { display: grid; }
+.activity-row { display: flex; align-items: center; gap: 12px; border-top: 1px solid #efede7; padding: 12px 0; }
+.activity-icon { display: grid; place-items: center; width: 29px; height: 29px; flex: 0 0 auto; }
+.activity-icon.teal { color: var(--teal); background: #e0f0ed; }
+.activity-icon.rose { color: #a55e46; background: #f4e7e2; }
+.activity-desc { flex: 1; min-width: 0; }
+.activity-desc strong, .activity-desc span { display: block; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-desc span { color: var(--muted); font-size: 10px; margin-top: 3px; }
+
+/* ── Dashboard category margin list ────────────────────────────────────── */
+.category-list { display: grid; }
+.category-row { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #efede7; padding: 12px 0; }
+.category-row > div strong, .category-row > div span { display: block; }
+.category-row > div strong { font-size: 12px; }
+.category-row > div span { color: var(--muted); font-size: 10px; margin-top: 3px; }
+.margin-pill { font-size: 10px; padding: 4px 9px; font-weight: 600; }
+.margin-pill.good { background: #e2f1e8; color: #28715f; }
+.margin-pill.low { background: #f8efd9; color: #976515; }
+
+/* ── Metric icon accent colours ────────────────────────────────────────── */
+.metric-icon { width: 28px; height: 28px; display: grid; place-items: center; }
+.metric-icon.teal { background: #e0f0ed; color: var(--teal); }
+.metric-icon.ochre { background: #f7edd6; color: #aa7417; }
+.metric-icon.blue { background: #ddeaf8; color: #1e5fa8; }
+.metric-icon.rose { background: #f4e7e2; color: #a55e46; }
+.metric-note { display: flex; align-items: center; gap: 5px; color: var(--teal); font-size: 10px; margin-top: 7px; }
+.metric-note svg { flex: 0 0 auto; }
+.metric-card strong { font-family: Georgia, serif; font-size: 20px; font-weight: 400; display: block; margin-top: 10px; }
+
+/* ── Status dot on investor snapshot ───────────────────────────────────── */
+.status-dot { font-size: 10px; padding: 4px 10px; background: #e0f0ed; color: #28715f; }
+
+/* ── Dashboard panel layout ────────────────────────────────────────────── */
+.insight-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; margin: 13px 0; }
+.chart-panel, .investor-panel { padding: 20px; }
+.investor-panel .snapshot-hero { margin: 18px 0 14px; }
+.investor-panel .snapshot-hero span { display: block; color: var(--muted); font-size: 10px; }
+.investor-panel .snapshot-hero strong { display: block; font-family: Georgia, serif; font-size: 26px; font-weight: 400; margin: 6px 0; }
+.investor-panel .snapshot-hero small { color: var(--muted); font-size: 10px; }
+.snapshot-lines { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
+.snapshot-lines div span, .snapshot-lines div strong { display: block; }
+.snapshot-lines div span { color: var(--muted); font-size: 10px; }
+.snapshot-lines div strong { font-size: 13px; margin-top: 5px; }
+.text-button { background: none; border: 0; color: var(--teal); font-size: 11px; padding: 0; display: flex; align-items: center; gap: 5px; text-decoration: none; cursor: pointer; }
+.lower-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; margin: 13px 0; }
+.activity-panel, .category-panel { padding: 20px; }
+.panel-header { display: flex; justify-content: space-between; align-items: start; margin-bottom: 16px; }
+.panel-header h3 { font-family: Georgia, serif; font-size: 15px; font-weight: 400; }
+.panel-header p { color: var(--muted); font-size: 10px; margin-top: 4px; }
+
+/* ── Link-button (login page "Forgot password") ─────────────────────────── */
+.link-button { background: none; border: 0; color: var(--teal); font-size: 12px; padding: 0; cursor: pointer; text-decoration: underline; }
+
+/* ── Optional label ─────────────────────────────────────────────────────── */
+.optional { color: var(--muted); font-weight: 400; margin-left: 4px; font-size: 9px; text-transform: uppercase; letter-spacing: .08em; }
+
+/* ── Procurement back-link ──────────────────────────────────────────────── */
+.back-link { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; text-decoration: none; }
+.back-link:hover { color: var(--ink); }
+
+/* ── Responsive: dashboard ──────────────────────────────────────────────── */
+@media (max-width: 1024px) {
+  .insight-grid, .lower-grid { grid-template-columns: 1fr; }
+  .snapshot-lines { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 760px) {
+  .app-shell { flex-direction: column; }
+  .sidebar { width: 100%; flex: none; padding: 18px; flex-direction: row; flex-wrap: wrap; }
+  .metric-grid { grid-template-columns: 1fr 1fr; }
+  .content-scroll { padding: 24px 18px 48px; }
+}
+@media (max-width: 480px) {
+  .metric-grid { grid-template-columns: 1fr; }
+}
+
+.stock-status.critical { color: #a55e46; background: #f4e7e2; }
