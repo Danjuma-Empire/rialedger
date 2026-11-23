@@ -61,6 +61,7 @@ export default function InventoryPage() {
   // Modal / Form state — shared by Add & Edit
   const [showModal, setShowModal] = useState(false);
   const [editItemId, setEditItemId] = useState(""); // "" = add mode, non-empty = edit mode
+  const [itemToDelete, setItemToDelete] = useState<InventoryItem | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState("");
   const [name, setName] = useState("");
@@ -275,11 +276,10 @@ export default function InventoryPage() {
     await loadInventory();
   }
 
-  // ── Delete handler ──
-  async function handleDeleteProduct(item: InventoryItem) {
-    if (!confirm(`Delete "${item.name}"?\n\nThis will permanently remove it from your inventory catalog. This cannot be undone.`)) {
-      return;
-    }
+  // ── Custom Delete Confirmation handler ──
+  async function confirmDeleteProduct() {
+    if (!itemToDelete) return;
+    const item = itemToDelete;
 
     setIsDeleting(item.id);
     setError("");
@@ -287,6 +287,7 @@ export default function InventoryPage() {
     if (!client) {
       setError("Supabase is not configured.");
       setIsDeleting("");
+      setItemToDelete(null);
       return;
     }
 
@@ -298,11 +299,13 @@ export default function InventoryPage() {
     if (delError) {
       setError(delError.message);
       setIsDeleting("");
+      setItemToDelete(null);
       return;
     }
 
-    setSuccessNotice(`"${item.name}" has been deleted.`);
+    setSuccessNotice(`"${item.name}" was permanently removed from inventory.`);
     setIsDeleting("");
+    setItemToDelete(null);
     await loadInventory();
   }
 
@@ -620,7 +623,7 @@ export default function InventoryPage() {
                           <button
                             type="button"
                             title="Delete product"
-                            onClick={() => handleDeleteProduct(item)}
+                            onClick={() => setItemToDelete(item)}
                             disabled={deleting}
                             style={{
                               background: "none",
@@ -853,6 +856,153 @@ export default function InventoryPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* ── CUSTOM IN-APP DELETE CONFIRMATION MODAL ── */}
+      {itemToDelete && (
+        <div
+          className="modal-overlay"
+          onClick={() => {
+            if (!isDeleting) setItemToDelete(null);
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 21, 0.65)",
+            backdropFilter: "blur(4px)",
+            display: "grid",
+            placeItems: "center",
+            padding: 20,
+            zIndex: 100,
+          }}
+        >
+          <div
+            className="modal-dialog"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "#fffefa",
+              border: "1px solid var(--line, #dedad0)",
+              borderRadius: 12,
+              padding: 26,
+              maxWidth: 440,
+              width: "100%",
+              boxShadow: "0 24px 48px rgba(0, 0, 0, 0.2)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 18,
+            }}
+          >
+            <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
+              <div
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 10,
+                  background: "var(--danger-light, #fee2e2)",
+                  color: "var(--danger, #b91c1c)",
+                  display: "grid",
+                  placeItems: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <Trash2 size={22} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <h3
+                  style={{
+                    fontFamily: "Georgia, serif",
+                    fontSize: 20,
+                    fontWeight: 600,
+                    color: "var(--ink, #17211f)",
+                    margin: 0,
+                  }}
+                >
+                  Delete Product
+                </h3>
+                <p style={{ color: "var(--muted, #67756f)", fontSize: 13, marginTop: 4 }}>
+                  Are you sure you want to permanently remove this product from your inventory catalog?
+                </p>
+              </div>
+            </div>
+
+            {/* Product Snapshot Card */}
+            <div
+              style={{
+                background: "#f7f5ef",
+                border: "1px solid #e7e3d8",
+                borderRadius: 8,
+                padding: "12px 14px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+              }}
+            >
+              <strong style={{ fontSize: 14.5, color: "var(--ink, #17211f)" }}>
+                {itemToDelete.name}
+              </strong>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 12, color: "var(--muted, #67756f)" }}>
+                <span>SKU: {itemToDelete.sku || "N/A"}</span>
+                <span>•</span>
+                <span>{itemToDelete.category}</span>
+                <span>•</span>
+                <span>{itemToDelete.stock_on_hand} in stock</span>
+                <span>•</span>
+                <span>{formatNaira(itemToDelete.selling_price, currency)}</span>
+              </div>
+            </div>
+
+            <p style={{ color: "var(--danger, #b91c1c)", fontSize: 12, margin: 0, fontWeight: 500 }}>
+              ⚠ This action cannot be undone. Historical sales and procurement records will remain intact.
+            </p>
+
+            {/* Action buttons */}
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 10,
+                paddingTop: 8,
+              }}
+            >
+              <button
+                type="button"
+                className="outline-button"
+                onClick={() => setItemToDelete(null)}
+                disabled={Boolean(isDeleting)}
+                style={{
+                  padding: "9px 16px",
+                  fontSize: 13,
+                  borderRadius: 6,
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteProduct}
+                disabled={Boolean(isDeleting)}
+                style={{
+                  background: "var(--danger, #b91c1c)",
+                  color: "#ffffff",
+                  border: 0,
+                  borderRadius: 6,
+                  padding: "9px 18px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: isDeleting ? "not-allowed" : "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  boxShadow: "0 2px 6px rgba(185, 28, 28, 0.25)",
+                  transition: "background 0.15s, opacity 0.15s",
+                  opacity: isDeleting ? 0.7 : 1,
+                }}
+              >
+                {isDeleting ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
+                {isDeleting ? "Deleting…" : "Delete product"}
+              </button>
+            </div>
           </div>
         </div>
       )}
