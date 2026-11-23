@@ -41,6 +41,15 @@ const typeTone: Record<EntryType, string> = {
   OTHER_INCOME: "capital",
 };
 
+const COMMON_EXPENSE_PRESETS = [
+  { label: "Branding & Packaging", desc: "Boxes, bags, tags, ribbons" },
+  { label: "Transport & Logistics", desc: "Waybill, dispatch, fuel" },
+  { label: "Marketing & Ads", desc: "Instagram ads, TikTok promote" },
+  { label: "Shop / Stall Rent", desc: "Physical space or pop-up" },
+  { label: "Utilities & Data", desc: "Data, electricity, airtime" },
+  { label: "Staff Salary / Stipend", desc: "Wages, assistance" },
+];
+
 function formatNaira(kobo: number, currency = "NGN") {
   return `${currency} ${(kobo / 100).toLocaleString("en-NG")}`;
 }
@@ -275,6 +284,41 @@ export default function CashbookPage() {
             ))}
           </div>
 
+          {/* Quick Expense Presets for OPEX */}
+          {entryType === "OPEX" && (
+            <div style={{ marginBottom: 16 }}>
+              <span style={{ display: "block", fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--teal)", letterSpacing: "0.08em", marginBottom: 8 }}>
+                Quick Expense Presets
+              </span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {COMMON_EXPENSE_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => setCategory(p.label)}
+                    style={{
+                      background: category === p.label ? "var(--teal)" : "#f7f5ef",
+                      color: category === p.label ? "#ffffff" : "var(--ink)",
+                      border: `1px solid ${category === p.label ? "var(--teal)" : "var(--line)"}`,
+                      borderRadius: 20,
+                      padding: "5px 12px",
+                      fontSize: 12,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      fontWeight: category === p.label ? 600 : 400,
+                      transition: "all 0.15s",
+                    }}
+                  >
+                    <span>{p.label}</span>
+                    <small style={{ opacity: 0.75, fontSize: 10 }}>({p.desc})</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 14 }}>
               <div className="form-group">
@@ -293,7 +337,7 @@ export default function CashbookPage() {
               <div className="form-group">
                 <label>Category / Purpose *</label>
                 <input
-                  placeholder={entryType === "OPEX" ? "e.g. Office rent, Fuel, Delivery" : "e.g. Additional equity"}
+                  placeholder={entryType === "OPEX" ? "e.g. Branding, Transport, Delivery" : "e.g. Additional equity"}
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
                   required
@@ -322,12 +366,35 @@ export default function CashbookPage() {
               <div className="form-group" style={{ gridColumn: "span 4" }}>
                 <label>Notes <small>(optional)</small></label>
                 <input
-                  placeholder="e.g. Paid to vendor for shop packaging supplies"
+                  placeholder="e.g. Paid to dispatch rider or branding vendor"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                 />
               </div>
             </div>
+
+            {/* Live Profit Impact Notice */}
+            {entryType === "OPEX" && Number(amountNaira || 0) > 0 && (
+              <div
+                style={{
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  borderRadius: 6,
+                  padding: "10px 14px",
+                  marginTop: 14,
+                  fontSize: 12.5,
+                  color: "#991b1b",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <ArrowDownRight size={16} style={{ flexShrink: 0 }} />
+                <span>
+                  This <strong>{currency} {Number(amountNaira).toLocaleString()}</strong> Operating Expense will be deducted directly from your Gross Profit to calculate your <strong>True Net Profit & Real Margin</strong>.
+                </span>
+              </div>
+            )}
 
             {error && (
               <p className="login-error" style={{ marginTop: 12 }} role="alert">

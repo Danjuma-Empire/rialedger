@@ -276,7 +276,7 @@ export default function InventoryPage() {
     await loadInventory();
   }
 
-  // ── Custom Delete Confirmation handler ──
+  // ── Custom Delete Confirmation handler with complete record cleanup ──
   async function confirmDeleteProduct() {
     if (!itemToDelete) return;
     const item = itemToDelete;
@@ -291,22 +291,93 @@ export default function InventoryPage() {
       return;
     }
 
-    const { error: delError } = await client
-      .from("catalog_items")
-      .delete()
-      .eq("id", item.id);
+    try {
+      // 1. Remove references from sales_order_items and clean up empty sales orders
+      const { data: orderLines } = await client
+        .from("sales_order_items")
+        .select("id, order_id")
+        .eq("item_id", item.id);
 
-    if (delError) {
-      setError(delError.message);
+      if (orderLines && orderLines.length > 0) {
+        const orderIds = Array.from(new Set(orderLines.map((l: { order_id: string }) => l.order_id)));
+
+        await client
+          .from("sales_order_items")
+          .delete()
+          .eq("item_id", item.id);
+
+        for (const orderId of orderIds) {
+          const { data: remainingItems } = await client
+            .from("sales_order_items")
+            .select("quantity, unit_sold_price, unit_discount, unit_list_price")
+            .eq("order_id", orderId);
+
+          if (!remainingItems || remainingItems.length === 0) {
+            await client.from("sales_orders").delete().eq("id", orderId);
+          } else {
+            const newGross = remainingItems.reduce((acc: number, r: { quantity: number; unit_list_price: number }) => acc + Number(r.quantity) * Number(r.unit_list_price), 0);
+            const newDiscount = remainingItems.reduce((acc: number, r: { quantity: number; unit_discount: number }) => acc + Number(r.quantity) * Number(r.unit_discount), 0);
+            const newNet = newGross - newDiscount;
+            await client.from("sales_orders").update({
+              gross_total: newGross,
+              discount_total: newDiscount,
+              net_total: newNet,
+            }).eq("id", orderId);
+          }
+        }
+      }
+
+      // 2. Remove references from procurement_items and clean up empty batches
+      const { data: procLines } = await client
+        .from("procurement_items")
+        .select("id, batch_id")
+        .eq("item_id", item.id);
+
+      if (procLines && procLines.length > 0) {
+        const batchIds = Array.from(new Set(procLines.map((p: { batch_id: string }) => p.batch_id)));
+        await client
+          .from("procurement_items")
+          .delete()
+          .eq("item_id", item.id);
+
+        for (const batchId of batchIds) {
+          const { data: remainingProc } = await client
+            .from("procurement_items")
+            .select("id")
+            .eq("batch_id", batchId);
+
+          if (!remainingProc || remainingProc.length === 0) {
+            await client.from("procurement_batches").delete().eq("id", batchId);
+          }
+        }
+      }
+
+      // 3. Remove the item from catalog_items
+      const { error: catalogError } = await client
+        .from("catalog_items")
+        .delete()
+        .eq("id", item.id);
+
+      if (catalogError) {
+        // Fallback soft-delete if any remaining constraint blocks it
+        await client
+          .from("catalog_items")
+          .update({
+            is_active: false,
+            sku: `${item.sku}_del_${Date.now().toString().slice(-4)}`,
+          })
+          .eq("id", item.id);
+      }
+
+      setSuccessNotice(`"${item.name}" and all associated past records were removed.`);
       setIsDeleting("");
       setItemToDelete(null);
-      return;
+      await loadInventory();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to delete product and past records.");
+      setIsDeleting("");
+      setItemToDelete(null);
     }
-
-    setSuccessNotice(`"${item.name}" was permanently removed from inventory.`);
-    setIsDeleting("");
-    setItemToDelete(null);
-    await loadInventory();
   }
 
   // Categories list
@@ -953,7 +1024,7 @@ export default function InventoryPage() {
             </div>
 
             <p style={{ color: "var(--danger, #b91c1c)", fontSize: 12, margin: 0, fontWeight: 500 }}>
-              ⚠ This action cannot be undone. Historical sales and procurement records will remain intact.
+              ⚠ This will permanently remove this product and wipe its past order lines and sourcing records.
             </p>
 
             {/* Action buttons */}

@@ -152,6 +152,9 @@ export default function WorkspaceOverviewContent() {
       pageKicker={workspace?.business_name ? `${workspace.business_name} · Overview` : "Workspace Overview"}
       actions={
         <>
+          <Link className="outline-button" href="/cashbook">
+            <WalletCards size={15} /> Log expense
+          </Link>
           <Link className="outline-button" href="/reports">
             <FileDown size={15} /> Investor pack
           </Link>
@@ -260,29 +263,44 @@ export default function WorkspaceOverviewContent() {
             <span className="stock-badge healthy">{pnl?.units_sold ? "Live" : "Waiting"}</span>
           </div>
 
-          <div style={{ background: "#edf7f4", padding: "14px 18px", borderRadius: 8, marginBottom: 18 }}>
-            <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5, textTransform: "uppercase" }}>Business value created</span>
-            <strong style={{ display: "block", fontFamily: "Georgia, serif", fontSize: 26, color: "var(--teal-dark)", margin: "4px 0" }}>
-              {formatNaira(pnl?.gross_profit || 0, currency)}
-            </strong>
-            <small style={{ color: "#406057", fontSize: 11.5 }}>Gross profit (Net revenue minus COGS)</small>
+          <div style={{ background: "#edf7f4", padding: "14px 18px", borderRadius: 8, marginBottom: 14 }}>
+            <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5, textTransform: "uppercase" }}>Real Business Profit</span>
+            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", margin: "4px 0" }}>
+              <strong style={{ fontFamily: "Georgia, serif", fontSize: 26, color: (pnl?.net_profit || 0) < 0 ? "var(--danger)" : "var(--teal-dark)" }}>
+                {formatNaira(pnl?.net_profit || 0, currency)}
+              </strong>
+              <span className={`stock-badge ${(pnl?.net_profit || 0) >= 0 ? "healthy" : "danger"}`}>
+                {pnl?.net_revenue ? `${((Number(pnl.net_profit) / Number(pnl.net_revenue)) * 100).toFixed(1)}% net margin` : "0% net margin"}
+              </span>
+            </div>
+            <div style={{ display: "flex", gap: 16, fontSize: 12, color: "#406057", marginTop: 6, borderTop: "1px dashed #bfe2d9", paddingTop: 6 }}>
+              <span>Gross Profit: <strong>{formatNaira(pnl?.gross_profit || 0, currency)}</strong></span>
+              <span>•</span>
+              <span>Expenses: <strong>−{formatNaira(pnl?.opex || 0, currency)}</strong></span>
+            </div>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 18, borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10, marginBottom: 18, borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
             <div>
               <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Units sold</span>
-              <strong style={{ fontSize: 16 }}>{pnl?.units_sold || 0}</strong>
+              <strong style={{ fontSize: 15 }}>{pnl?.units_sold || 0}</strong>
             </div>
             <div>
-              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Avg order</span>
-              <strong style={{ fontSize: 15 }}>
-                {pnl?.units_sold ? formatNaira(Math.round((pnl.net_revenue || 0) / pnl.units_sold), currency) : formatNaira(0, currency)}
+              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Gross margin</span>
+              <strong style={{ fontSize: 15, color: "var(--teal)" }}>
+                {pnl?.gross_margin_percent ? `${Number(pnl.gross_margin_percent).toFixed(1)}%` : "0%"}
               </strong>
             </div>
             <div>
-              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Margin</span>
-              <strong style={{ fontSize: 16, color: "var(--teal)" }}>
-                {pnl?.gross_margin_percent ? `${Number(pnl.gross_margin_percent).toFixed(1)}%` : "0%"}
+              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Expenses (OPEX)</span>
+              <strong style={{ fontSize: 15, color: "var(--danger)" }}>
+                {formatNaira(pnl?.opex || 0, currency)}
+              </strong>
+            </div>
+            <div>
+              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Avg order</span>
+              <strong style={{ fontSize: 14 }}>
+                {pnl?.units_sold ? formatNaira(Math.round((pnl.net_revenue || 0) / pnl.units_sold), currency) : formatNaira(0, currency)}
               </strong>
             </div>
           </div>
