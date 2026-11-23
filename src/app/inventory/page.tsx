@@ -18,6 +18,11 @@ import {
 } from "lucide-react";
 import React, { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "../../components/AppShell";
+import {
+  LUXURY_CATEGORIES,
+  generateSmartSku,
+  getCategoryPrefix,
+} from "../../lib/categories";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 import { useWorkspace } from "../../lib/workspace-context";
 
@@ -32,18 +37,6 @@ interface InventoryItem {
   reorder_level: number;
   created_at: string;
 }
-
-const CATEGORY_SUGGESTIONS = [
-  "Fashion & Luxury",
-  "Watches & Jewelry",
-  "Footwear",
-  "Apparel & Clothing",
-  "Bags & Accessories",
-  "Cosmetics & Perfumes",
-  "Electronics",
-  "Automotive Parts",
-  "General Merchandise",
-];
 
 function formatNaira(kobo: number, currency = "NGN") {
   const naira = kobo / 100;
@@ -66,7 +59,7 @@ export default function InventoryPage() {
   const [isDeleting, setIsDeleting] = useState("");
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
-  const [category, setCategory] = useState("Fashion & Luxury");
+  const [category, setCategory] = useState("Wristwatches");
   const [costPriceNaira, setCostPriceNaira] = useState("");
   const [sellingPriceNaira, setSellingPriceNaira] = useState("");
   const [quantity, setQuantity] = useState("1");
@@ -123,7 +116,7 @@ export default function InventoryPage() {
   function resetFormFields() {
     setName("");
     setSku("");
-    setCategory("Fashion & Luxury");
+    setCategory("Wristwatches");
     setCostPriceNaira("");
     setSellingPriceNaira("");
     setQuantity("1");
@@ -134,8 +127,18 @@ export default function InventoryPage() {
   // ── Open modal in ADD mode ──
   function openAddModal() {
     resetFormFields();
+    const defaultCat = "Wristwatches";
+    setCategory(defaultCat);
+    setSku(generateSmartSku(defaultCat, inventory.map((i) => i.sku)));
     setError("");
     setShowModal(true);
+  }
+
+  function handleCategoryChange(newCat: string) {
+    setCategory(newCat);
+    if (!editItemId) {
+      setSku(generateSmartSku(newCat, inventory.map((i) => i.sku), name));
+    }
   }
 
   // ── Open modal in EDIT mode (pre-fill with item data) ──
@@ -380,9 +383,12 @@ export default function InventoryPage() {
     }
   }
 
-  // Categories list
-  const existingCategories = useMemo(() => {
-    const set = new Set(inventory.map((item) => item.category).filter(Boolean));
+  // Categories list for filtering
+  const allCategoryOptions = useMemo(() => {
+    const set = new Set([
+      ...LUXURY_CATEGORIES.map((c) => c.name),
+      ...inventory.map((item) => item.category).filter(Boolean),
+    ]);
     return Array.from(set);
   }, [inventory]);
 
@@ -552,7 +558,7 @@ export default function InventoryPage() {
               onChange={(e) => setFilterCategory(e.target.value)}
             >
               <option value="ALL">All categories</option>
-              {existingCategories.map((c) => (
+              {allCategoryOptions.map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
@@ -780,34 +786,52 @@ export default function InventoryPage() {
                   />
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1.1fr 0.9fr", gap: 12 }}>
                   <div className="form-group">
                     <label>
-                      Category
+                      Category *
                     </label>
-                    <input
-                      list="category-options"
-                      placeholder="e.g. Watches, Clothing"
+                    <select
                       value={category}
-                      onChange={(e) => setCategory(e.target.value)}
+                      onChange={(e) => handleCategoryChange(e.target.value)}
                       required
-                    />
-                    <datalist id="category-options">
-                      {CATEGORY_SUGGESTIONS.map((cat) => (
-                        <option key={cat} value={cat} />
+                      style={{ padding: "9px 12px", border: "1px solid var(--line)", borderRadius: 6, background: "#fff", fontSize: 13 }}
+                    >
+                      {LUXURY_CATEGORIES.map((cat) => (
+                        <option key={cat.name} value={cat.name}>
+                          {cat.icon} {cat.name} ({cat.prefix})
+                        </option>
                       ))}
-                    </datalist>
+                      {allCategoryOptions
+                        .filter((c) => !LUXURY_CATEGORIES.some((lc) => lc.name === c))
+                        .map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                    </select>
                   </div>
 
                   <div className="form-group">
-                    <label>
-                      SKU / Item code <small>(auto-generated if empty)</small>
-                    </label>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                      <label style={{ margin: 0 }}>
+                        Product ID / SKU *
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setSku(generateSmartSku(category, inventory.map((i) => i.sku), name))}
+                        style={{ background: "none", border: 0, color: "var(--teal)", fontSize: 11, cursor: "pointer", textDecoration: "underline", padding: 0 }}
+                      >
+                        Auto-generate
+                      </button>
+                    </div>
                     <input
-                      placeholder="e.g. WTC-001"
+                      placeholder={`e.g. ${getCategoryPrefix(category)}-001`}
                       value={sku}
                       onChange={(e) => setSku(e.target.value)}
+                      required
                     />
+                    <small style={{ color: "var(--muted)", fontSize: 11 }}>
+                      Smart prefix <strong>{getCategoryPrefix(category)}</strong> matches {category}
+                    </small>
                   </div>
                 </div>
 

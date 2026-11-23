@@ -18,6 +18,11 @@ import {
 import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "../../components/AppShell";
+import {
+  LUXURY_CATEGORIES,
+  generateSmartSku,
+  getCategoryPrefix,
+} from "../../lib/categories";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 import { useWorkspace } from "../../lib/workspace-context";
 
@@ -73,7 +78,7 @@ export default function SalesPage() {
   // On-the-fly "Add New Product" Modal
   const [showQuickAddProduct, setShowQuickAddProduct] = useState(false);
   const [newProdName, setNewProdName] = useState("");
-  const [newProdCategory, setNewProdCategory] = useState("Fashion & Luxury");
+  const [newProdCategory, setNewProdCategory] = useState("Wristwatches");
   const [newProdCostNaira, setNewProdCostNaira] = useState("");
   const [newProdSellNaira, setNewProdSellNaira] = useState("");
   const [newProdQty, setNewProdQty] = useState("1");
@@ -225,7 +230,7 @@ export default function SalesPage() {
     const costKobo = Math.round(Number(newProdCostNaira || 0) * 100);
     const sellKobo = Math.round(Number(newProdSellNaira || 0) * 100);
     const initialQty = Math.max(1, Number(newProdQty || 1));
-    const generatedSku = `SKU-${Date.now().toString().slice(-6)}`;
+    const generatedSku = generateSmartSku(newProdCategory, products.map((p) => p.sku), newProdName);
 
     // 1. Insert product
     const { data: item, error: itemErr } = await client
@@ -774,13 +779,24 @@ export default function SalesPage() {
                 </div>
 
                 <div className="form-group">
-                  <label>Category</label>
-                  <input
-                    placeholder="e.g. Shoes, Watches, Apparel"
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                    <label style={{ margin: 0 }}>Category *</label>
+                    <span style={{ fontSize: 11, color: "var(--teal)" }}>
+                      Smart prefix: <strong>{getCategoryPrefix(newProdCategory)}</strong>
+                    </span>
+                  </div>
+                  <select
                     value={newProdCategory}
                     onChange={(e) => setNewProdCategory(e.target.value)}
                     required
-                  />
+                    style={{ padding: "9px 12px", border: "1px solid var(--line)", borderRadius: 6, background: "#fff", fontSize: 13 }}
+                  >
+                    {LUXURY_CATEGORIES.map((cat) => (
+                      <option key={cat.name} value={cat.name}>
+                        {cat.icon} {cat.name} ({cat.prefix})
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
