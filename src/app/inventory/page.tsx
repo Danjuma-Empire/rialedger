@@ -17,11 +17,17 @@ import {
   X,
 } from "lucide-react";
 import React, { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import * as XLSX from "xlsx";
 import { AppShell } from "../../components/AppShell";
 import {
+  INDUSTRY_CATEGORIES,
+  ALL_DEFAULT_SUBCATEGORIES,
   LUXURY_CATEGORIES,
   generateSmartSku,
   getCategoryPrefix,
+  getWorkspaceCustomCategories,
+  saveWorkspaceCustomCategory,
+  Subcategory,
 } from "../../lib/categories";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 import { useWorkspace } from "../../lib/workspace-context";
@@ -65,10 +71,26 @@ export default function InventoryPage() {
   const [quantity, setQuantity] = useState("1");
   const [reorderLevel, setReorderLevel] = useState("2");
 
+  // Custom categories state
+  const [customCategories, setCustomCategories] = useState<Subcategory[]>([]);
+  const [showCustomCatInput, setShowCustomCatInput] = useState(false);
+  const [customCatName, setCustomCatName] = useState("");
+  const [customCatPrefix, setCustomCatPrefix] = useState("");
+
+  // Reorder Sheet Modal state (Feature 3)
+  const [showReorderModal, setShowReorderModal] = useState(false);
+  const [copiedList, setCopiedList] = useState(false);
+
   // Filter state
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState("ALL");
   const [filterStatus, setFilterStatus] = useState("ALL");
+
+  useEffect(() => {
+    if (workspaceId) {
+      setCustomCategories(getWorkspaceCustomCategories(workspaceId));
+    }
+  }, [workspaceId]);
 
   const loadInventory = useCallback(async () => {
     if (!workspaceId) {
@@ -414,6 +436,64 @@ export default function InventoryPage() {
     ).length;
   }, [inventory]);
 
+  // Copy restock list to clipboard for WhatsApp
+  function copyReorderList() {
+    const lowStockItems = inventory.filter((item) => Number(item.stock_on_hand) <= Number(item.reorder_level));
+    if (lowStockItems.length === 0) return;
+
+    const lines = [
+      `📦 *RESTOCK SHOPPING LIST* — RIA Luxe`,
+      `📅 Generated: ${new Date().toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}`,
+      `━━━━━━━━━━━━━━━━━━━━━━━━`,
+      ...lowStockItems.map((item, idx) => {
+        const needed = Math.max(2, Number(item.reorder_level) * 2 - Number(item.stock_on_hand));
+        return `${idx + 1}. [${item.sku}] *${item.name}* (${item.category})\n   Stock: ${item.stock_on_hand} | Need: *${needed} units* | Est. Landed: ₦${(item.weighted_avg_cost / 100).toLocaleString()}/unit`;
+      }),
+      `━━━━━━━━━━━━━━━━━━━━━━━━`,
+      `Total items to restock: ${lowStockItems.length}`,
+      `Total estimated capital: ${formatNaira(
+        lowStockItems.reduce((acc, item) => {
+          const needed = Math.max(2, Number(item.reorder_level) * 2 - Number(item.stock_on_hand));
+          return acc + needed * item.weighted_avg_cost;
+        }, 0),
+        currency
+      )}`,
+    ];
+
+    navigator.clipboard.writeText(lines.join("\n"));
+    setCopiedList(true);
+    setTimeout(() => setCopiedList(false), 3000);
+  }
+
+  // Export reorder sheet to Excel
+  function exportReorderExcel() {
+    const lowStockItems = inventory.filter((item) => Number(item.stock_on_hand) <= Number(item.reorder_level));
+    const wb = XLSX.utils.book_new();
+    const rows = [
+      ["RIA Ledger — Reorder & Restock Plan"],
+      [`Workspace: ${workspaceId}`],
+      [`Date: ${new Date().toISOString().slice(0, 10)}`],
+      [],
+      ["SKU", "Product Name", "Category", "Stock on Hand", "Reorder Level", "Suggested Restock", "Landed Unit Cost (NGN)", "Est. Capital Required (NGN)"],
+      ...lowStockItems.map((item) => {
+        const needed = Math.max(2, Number(item.reorder_level) * 2 - Number(item.stock_on_hand));
+        const cost = item.weighted_avg_cost / 100;
+        return [
+          item.sku,
+          item.name,
+          item.category,
+          item.stock_on_hand,
+          item.reorder_level,
+          needed,
+          cost,
+          needed * cost,
+        ];
+      }),
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "Reorder Sheet");
+    XLSX.writeFile(wb, `ria-reorder-sheet-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }
+
   // Filtered inventory list
   const filteredList = useMemo(() => {
     return inventory.filter((item) => {
@@ -446,13 +526,25 @@ export default function InventoryPage() {
       pageTitle="Inventory & Products"
       pageKicker="Stock & Landed Cost"
       actions={
-        <button
-          className="primary-button"
-          type="button"
-          onClick={openAddModal}
-        >
-          <Plus size={16} /> Add new product
-        </button>
+        <div style={{ display: "flex", gap: 10 }}>
+          {lowStockCount > 0 && (
+            <button
+              className="outline-button"
+              type="button"
+              onClick={() => setShowReorderModal(true)}
+              style={{ borderColor: "#fca5a5", color: "var(--danger)", display: "flex", alignItems: "center", gap: 6 }}
+            >
+              <AlertTriangle size={15} /> Reorder sheet ({lowStockCount})
+            </button>
+          )}
+          <button
+            className="primary-button"
+            type="button"
+            onClick={openAddModal}
+          >
+            <Plus size={16} /> Add new product
+          </button>
+        </div>
       }
     >
       {/* Success Banner */}
@@ -516,7 +608,14 @@ export default function InventoryPage() {
           </div>
         </article>
 
-        <article className="metric-card">
+        <article
+          className="metric-card"
+          onClick={() => {
+            if (lowStockCount > 0) setShowReorderModal(true);
+          }}
+          style={{ cursor: lowStockCount > 0 ? "pointer" : "default" }}
+          title={lowStockCount > 0 ? "Click to open Reorder Sheet" : undefined}
+        >
           <div className="metric-heading">
             <span>Low stock alert</span>
             <span className="metric-icon rose"><AlertTriangle size={17} /></span>
@@ -525,7 +624,7 @@ export default function InventoryPage() {
             {lowStockCount}
           </strong>
           <div className="metric-note">
-            <span>Products at or below reorder level</span>
+            <span>{lowStockCount > 0 ? "Click to view Reorder Sheet →" : "All products healthy"}</span>
           </div>
         </article>
       </section>

@@ -6,11 +6,12 @@ import { FormEvent, useState } from "react";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 
 const industries = [
-  { label: "Fashion and luxury", value: "FASHION_LUXURY" },
-  { label: "Automotive", value: "AUTOMOTIVE" },
-  { label: "Oil and gas", value: "OIL_GAS" },
-  { label: "Retail", value: "RETAIL" },
-  { label: "Other", value: "OTHER" },
+  { label: "Fashion & Luxury", value: "FASHION_LUXURY", icon: "💎" },
+  { label: "Supermarket & Grocery", value: "GROCERY", icon: "🛒" },
+  { label: "Electronics & Gadgets", value: "ELECTRONICS", icon: "📱" },
+  { label: "Beauty & Cosmetics", value: "BEAUTY", icon: "💄" },
+  { label: "Pharmacy & Healthcare", value: "PHARMACY", icon: "💊" },
+  { label: "General Retail & Trading", value: "GENERAL", icon: "📦" },
 ];
 
 export default function OnboardingPage() {
