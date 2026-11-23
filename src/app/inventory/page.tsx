@@ -5,12 +5,14 @@ import {
   ArrowUpDown,
   CheckCircle2,
   DollarSign,
+  Edit3,
   Filter,
   LoaderCircle,
   Package,
   Plus,
   Search,
   SlidersHorizontal,
+  Trash2,
   TrendingUp,
   X,
 } from "lucide-react";
@@ -56,9 +58,11 @@ export default function InventoryPage() {
   const [error, setError] = useState("");
   const [successNotice, setSuccessNotice] = useState("");
 
-  // Modal / Form state
-  const [showAddModal, setShowAddModal] = useState(false);
+  // Modal / Form state — shared by Add & Edit
+  const [showModal, setShowModal] = useState(false);
+  const [editItemId, setEditItemId] = useState(""); // "" = add mode, non-empty = edit mode
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState("");
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
   const [category, setCategory] = useState("Fashion & Luxury");
@@ -114,7 +118,48 @@ export default function InventoryPage() {
   const potentialTotalRevenue = sellNaira * countUnits;
   const potentialGrossProfit = profitPerUnit * countUnits;
 
-  async function handleAddProduct(event: FormEvent<HTMLFormElement>) {
+  // ── Reset form fields ──
+  function resetFormFields() {
+    setName("");
+    setSku("");
+    setCategory("Fashion & Luxury");
+    setCostPriceNaira("");
+    setSellingPriceNaira("");
+    setQuantity("1");
+    setReorderLevel("2");
+    setEditItemId("");
+  }
+
+  // ── Open modal in ADD mode ──
+  function openAddModal() {
+    resetFormFields();
+    setError("");
+    setShowModal(true);
+  }
+
+  // ── Open modal in EDIT mode (pre-fill with item data) ──
+  function openEditModal(item: InventoryItem) {
+    setEditItemId(item.id);
+    setName(item.name);
+    setSku(item.sku);
+    setCategory(item.category);
+    setCostPriceNaira((item.weighted_avg_cost / 100).toString());
+    setSellingPriceNaira((item.selling_price / 100).toString());
+    setQuantity(item.stock_on_hand.toString());
+    setReorderLevel(item.reorder_level.toString());
+    setError("");
+    setShowModal(true);
+  }
+
+  // ── Close modal ──
+  function closeModal() {
+    setShowModal(false);
+    resetFormFields();
+    setError("");
+  }
+
+  // ── Save handler (Add or Update) ──
+  async function handleSaveProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setSuccessNotice("");
@@ -146,66 +191,118 @@ export default function InventoryPage() {
     const finalQty = Math.max(0, countUnits);
     const finalReorder = Math.max(0, Number(reorderLevel || 2));
 
-    // 1. Insert product into catalog
-    const { data: item, error: itemError } = await client
-      .from("catalog_items")
-      .insert({
-        workspace_id: workspaceId,
-        sku: finalSku,
-        name: name.trim(),
-        category: category.trim() || "General Merchandise",
-        stock_on_hand: finalQty,
-        weighted_avg_cost: costKobo,
-        selling_price: sellKobo,
-        reorder_level: finalReorder,
-      })
-      .select("id")
-      .single();
-
-    if (itemError || !item) {
-      setError(itemError?.message || "Failed to create product.");
-      setIsSaving(false);
-      return;
-    }
-
-    // 2. If initial stock & cost were specified, log the opening sourcing batch
-    if (finalQty > 0 && costKobo > 0) {
-      const batchCode = `OPENING-${Date.now().toString().slice(-6)}`;
-      const { data: batch } = await client
-        .from("procurement_batches")
+    // ─── ADD NEW PRODUCT ───
+    if (!editItemId) {
+      const { data: item, error: itemError } = await client
+        .from("catalog_items")
         .insert({
           workspace_id: workspaceId,
-          batch_code: batchCode,
-          purchase_date: new Date().toISOString().slice(0, 10),
-          supplier_or_market: "Initial Stock In",
-          logistics_cost: 0,
-          allocation_mode: "EQUAL_UNIT",
+          sku: finalSku,
+          name: name.trim(),
+          category: category.trim() || "General Merchandise",
+          stock_on_hand: finalQty,
+          weighted_avg_cost: costKobo,
+          selling_price: sellKobo,
+          reorder_level: finalReorder,
         })
         .select("id")
         .single();
 
-      if (batch) {
-        await client.from("procurement_items").insert({
-          batch_id: batch.id,
-          item_id: item.id,
-          quantity: finalQty,
-          raw_unit_cost: costKobo,
-          allocated_logistics_unit: 0,
-          final_landed_unit_cost: costKobo,
-        });
+      if (itemError || !item) {
+        setError(itemError?.message || "Failed to create product.");
+        setIsSaving(false);
+        return;
       }
+
+      // Log opening procurement batch if initial stock & cost were specified
+      if (finalQty > 0 && costKobo > 0) {
+        const batchCode = `OPENING-${Date.now().toString().slice(-6)}`;
+        const { data: batch } = await client
+          .from("procurement_batches")
+          .insert({
+            workspace_id: workspaceId,
+            batch_code: batchCode,
+            purchase_date: new Date().toISOString().slice(0, 10),
+            supplier_or_market: "Initial Stock In",
+            logistics_cost: 0,
+            allocation_mode: "EQUAL_UNIT",
+          })
+          .select("id")
+          .single();
+
+        if (batch) {
+          await client.from("procurement_items").insert({
+            batch_id: batch.id,
+            item_id: item.id,
+            quantity: finalQty,
+            raw_unit_cost: costKobo,
+            allocated_logistics_unit: 0,
+            final_landed_unit_cost: costKobo,
+          });
+        }
+      }
+
+      setSuccessNotice(`"${name}" was successfully added to inventory!`);
     }
 
-    setSuccessNotice(`"${name}" was successfully added to inventory!`);
-    setName("");
-    setSku("");
-    setCostPriceNaira("");
-    setSellingPriceNaira("");
-    setQuantity("1");
-    setReorderLevel("2");
-    setShowAddModal(false);
-    setIsSaving(false);
+    // ─── UPDATE EXISTING PRODUCT ───
+    else {
+      const { error: updateError } = await client
+        .from("catalog_items")
+        .update({
+          sku: finalSku,
+          name: name.trim(),
+          category: category.trim() || "General Merchandise",
+          stock_on_hand: finalQty,
+          weighted_avg_cost: costKobo,
+          selling_price: sellKobo,
+          reorder_level: finalReorder,
+        })
+        .eq("id", editItemId);
 
+      if (updateError) {
+        setError(updateError.message);
+        setIsSaving(false);
+        return;
+      }
+
+      setSuccessNotice(`"${name}" was successfully updated!`);
+    }
+
+    // Common post-save cleanup
+    closeModal();
+    setIsSaving(false);
+    await loadInventory();
+  }
+
+  // ── Delete handler ──
+  async function handleDeleteProduct(item: InventoryItem) {
+    if (!confirm(`Delete "${item.name}"?\n\nThis will permanently remove it from your inventory catalog. This cannot be undone.`)) {
+      return;
+    }
+
+    setIsDeleting(item.id);
+    setError("");
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setError("Supabase is not configured.");
+      setIsDeleting("");
+      return;
+    }
+
+    const { error: delError } = await client
+      .from("catalog_items")
+      .delete()
+      .eq("id", item.id);
+
+    if (delError) {
+      setError(delError.message);
+      setIsDeleting("");
+      return;
+    }
+
+    setSuccessNotice(`"${item.name}" has been deleted.`);
+    setIsDeleting("");
     await loadInventory();
   }
 
@@ -272,7 +369,7 @@ export default function InventoryPage() {
         <button
           className="primary-button"
           type="button"
-          onClick={() => setShowAddModal(true)}
+          onClick={openAddModal}
         >
           <Plus size={16} /> Add new product
         </button>
@@ -286,6 +383,19 @@ export default function InventoryPage() {
             <strong>{successNotice}</strong>
           </div>
           <button type="button" onClick={() => setSuccessNotice("")} style={{ background: "none", border: 0, color: "var(--muted)" }}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      {/* Error Banner */}
+      {error && !showModal && (
+        <div style={{ background: "var(--danger-light)", border: "1px solid #fca5a5", padding: "12px 18px", borderRadius: 8, marginBottom: 20, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--danger)" }}>
+            <AlertTriangle size={18} />
+            <strong>{error}</strong>
+          </div>
+          <button type="button" onClick={() => setError("")} style={{ background: "none", border: 0, color: "var(--muted)" }}>
             <X size={15} />
           </button>
         </div>
@@ -409,7 +519,7 @@ export default function InventoryPage() {
               className="primary-button"
               type="button"
               style={{ marginTop: 16 }}
-              onClick={() => setShowAddModal(true)}
+              onClick={openAddModal}
             >
               <Plus size={16} /> Add product now
             </button>
@@ -426,6 +536,7 @@ export default function InventoryPage() {
                   <th>Selling price</th>
                   <th>Unit profit</th>
                   <th>Status</th>
+                  <th style={{ width: 100, textAlign: "center" }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -437,9 +548,10 @@ export default function InventoryPage() {
 
                   const isOut = Number(item.stock_on_hand) === 0;
                   const isLow = !isOut && Number(item.stock_on_hand) <= Number(item.reorder_level);
+                  const deleting = isDeleting === item.id;
 
                   return (
-                    <tr key={item.id}>
+                    <tr key={item.id} style={{ opacity: deleting ? 0.5 : 1 }}>
                       <td>
                         <strong style={{ display: "block", fontSize: 14 }}>{item.name}</strong>
                         <span style={{ color: "var(--muted)", fontSize: 11.5 }}>{item.sku}</span>
@@ -482,6 +594,52 @@ export default function InventoryPage() {
                           <span className="stock-badge healthy">In stock</span>
                         )}
                       </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6, justifyContent: "center" }}>
+                          <button
+                            type="button"
+                            title="Edit product"
+                            onClick={() => openEditModal(item)}
+                            disabled={deleting}
+                            style={{
+                              background: "none",
+                              border: "1px solid var(--line)",
+                              borderRadius: 6,
+                              padding: "6px 8px",
+                              cursor: "pointer",
+                              color: "var(--teal)",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              transition: "background 0.15s",
+                            }}
+                            onMouseEnter={(e) => (e.currentTarget.style.background = "#edf7f4")}
+                            onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                          >
+                            <Edit3 size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete product"
+                            onClick={() => handleDeleteProduct(item)}
+                            disabled={deleting}
+                            style={{
+                              background: "none",
+                              border: "1px solid var(--line)",
+                              borderRadius: 6,
+                              padding: "6px 8px",
+                              cursor: "pointer",
+                              color: "var(--danger)",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              transition: "background 0.15s",
+                            }}
+                            onMouseEnter={(e) => (e.currentTarget.style.background = "var(--danger-light)")}
+                            onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                          >
+                            {deleting ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -497,33 +655,37 @@ export default function InventoryPage() {
             type="button"
             className="outline-button"
             style={{ padding: "6px 12px", fontSize: 12 }}
-            onClick={() => setShowAddModal(true)}
+            onClick={openAddModal}
           >
             <Plus size={14} /> Add another product
           </button>
         </div>
       </section>
 
-      {/* ── EASY ADD PRODUCT MODAL ── */}
-      {showAddModal && (
-        <div className="modal-overlay" onClick={() => setShowAddModal(false)}>
+      {/* ── ADD / EDIT PRODUCT MODAL ── */}
+      {showModal && (
+        <div className="modal-overlay" onClick={closeModal}>
           <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h3>Add New Product to Inventory</h3>
-                <p>Record what you bought, your purchase cost, and your selling price.</p>
+                <h3>{editItemId ? "Edit Product" : "Add New Product to Inventory"}</h3>
+                <p>
+                  {editItemId
+                    ? "Update the product details below. Changes take effect immediately."
+                    : "Record what you bought, your purchase cost, and your selling price."}
+                </p>
               </div>
               <button
                 type="button"
                 className="modal-close-btn"
-                onClick={() => setShowAddModal(false)}
+                onClick={closeModal}
                 aria-label="Close"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleAddProduct}>
+            <form onSubmit={handleSaveProduct}>
               {error && (
                 <p className="login-error" style={{ marginBottom: 14 }} role="alert">
                   {error}
@@ -611,8 +773,8 @@ export default function InventoryPage() {
 
                   <div className="form-group">
                     <label>
-                      Quantity bought *
-                      <small style={{ display: "block" }}>Units on hand now</small>
+                      {editItemId ? "Stock on hand *" : "Quantity bought *"}
+                      <small style={{ display: "block" }}>{editItemId ? "Current units" : "Units on hand now"}</small>
                     </label>
                     <input
                       type="number"
@@ -675,7 +837,7 @@ export default function InventoryPage() {
                 <button
                   type="button"
                   className="outline-button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={closeModal}
                 >
                   Cancel
                 </button>
@@ -684,8 +846,10 @@ export default function InventoryPage() {
                   className="primary-button"
                   disabled={isSaving}
                 >
-                  {isSaving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}
-                  {isSaving ? "Saving product…" : "Save to inventory"}
+                  {isSaving ? <LoaderCircle className="spin" size={16} /> : editItemId ? <Edit3 size={16} /> : <Plus size={16} />}
+                  {isSaving
+                    ? (editItemId ? "Updating…" : "Saving product…")
+                    : (editItemId ? "Update product" : "Save to inventory")}
                 </button>
               </div>
             </form>
