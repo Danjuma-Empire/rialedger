@@ -3,7 +3,7 @@
 import { ArrowRight, KeyRound, LoaderCircle, Mail, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 
 export default function LoginPage() {
@@ -13,68 +13,112 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const router = useRouter();
 
+  // If already authenticated in browser, navigate directly to dashboard
+  useEffect(() => {
+    const client = getSupabaseBrowserClient();
+    if (!client) return;
+
+    client.auth.getSession().then((res: { data: { session: any } }) => {
+      const session = res?.data?.session;
+      if (session?.user) {
+        const stored = localStorage.getItem("ria-ledger-active-workspace");
+        if (stored) {
+          window.location.href = `/dashboard/${stored}/overview`;
+        } else {
+          window.location.href = "/";
+        }
+      }
+    }).catch(() => {
+      // Ignore session check errors on login mount
+    });
+  }, []);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setIsSubmitting(true);
 
-    const client = getSupabaseBrowserClient();
-    if (!client) {
-      setError("Supabase Auth is not configured in the frontend environment.");
+    try {
+      const client = getSupabaseBrowserClient();
+      if (!client) {
+        setError("Supabase Auth is not configured in the frontend environment.");
+        setIsSubmitting(false);
+        return;
+      }
+
+      const { data, error: signInError } = await client.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (signInError) {
+        setError(signInError.message);
+        setIsSubmitting(false);
+        return;
+      }
+
+      const user = data.user;
+      if (!user) {
+        setError("Sign-in succeeded but no user session was returned. Please try again.");
+        setIsSubmitting(false);
+        return;
+      }
+
+      // Query active workspace with safety timeout
+      let targetUrl = "/onboarding";
+      try {
+        const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500));
+        const queryPromise = client
+          .from("workspace_members")
+          .select("workspace_id, workspaces(business_name)")
+          .eq("user_id", user.id)
+          .eq("is_active", true)
+          .order("workspace_id", { ascending: false })
+          .limit(1);
+
+        const raceResult = await Promise.race([queryPromise, timeoutPromise]);
+        if (raceResult && "data" in raceResult && raceResult.data && raceResult.data.length > 0) {
+          const workspaceId = raceResult.data[0].workspace_id as string;
+          localStorage.setItem("ria-ledger-active-workspace", workspaceId);
+          document.cookie = `ria-active-workspace=${workspaceId}; path=/; max-age=31536000; SameSite=Lax`;
+          targetUrl = `/dashboard/${workspaceId}/overview`;
+        } else {
+          const cachedWs = localStorage.getItem("ria-ledger-active-workspace");
+          if (cachedWs) {
+            targetUrl = `/dashboard/${cachedWs}/overview`;
+          }
+        }
+      } catch {
+        targetUrl = "/";
+      }
+
+      // Hard redirect ensures cookies are fully sent with the HTTP request
+      window.location.href = targetUrl;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "An unexpected error occurred during sign-in.");
       setIsSubmitting(false);
-      return;
-    }
-
-    const { data, error: signInError } = await client.auth.signInWithPassword({ email, password });
-    if (signInError) {
-      setError(signInError.message);
-      setIsSubmitting(false);
-      return;
-    }
-
-    // Look up the user's most recent workspace
-    const user = data.user;
-    if (!user) {
-      setError("Sign-in succeeded but no user session was returned. Please try again.");
-      setIsSubmitting(false);
-      return;
-    }
-
-    const { data: memberRows } = await client
-      .from("workspace_members")
-      .select("workspace_id, workspaces(business_name)")
-      .eq("user_id", user.id)
-      .eq("is_active", true)
-      .order("workspace_id", { ascending: false })
-      .limit(1);
-
-    if (memberRows && memberRows.length > 0) {
-      const workspaceId = memberRows[0].workspace_id as string;
-      // Store in both localStorage and a cookie so the middleware can read it
-      localStorage.setItem("ria-ledger-active-workspace", workspaceId);
-      document.cookie = `ria-active-workspace=${workspaceId}; path=/; max-age=31536000; SameSite=Lax`;
-      router.push(`/dashboard/${workspaceId}/overview`);
-    } else {
-      // No workspace yet — go to onboarding
-      router.push("/onboarding");
     }
   }
 
   async function handleGoogleSignIn() {
     setError("");
-    const client = getSupabaseBrowserClient();
-    if (!client) {
-      setError("Supabase Auth is not configured in the frontend environment.");
-      return;
-    }
-    const { error: oauthError } = await client.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
-      },
-    });
-    if (oauthError) {
-      setError(oauthError.message);
+    try {
+      const client = getSupabaseBrowserClient();
+      if (!client) {
+        setError("Supabase Auth is not configured in the frontend environment.");
+        return;
+      }
+      const { error: oauthError } = await client.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback`,
+        },
+      });
+      if (oauthError) {
+        setError(oauthError.message);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to initiate Google sign-in.");
     }
   }
 
@@ -82,11 +126,24 @@ export default function LoginPage() {
     <main className="login-page">
       <div className="login-ambient" />
       <section className="login-shell">
-        <div className="login-brand">
+        <div
+          className="login-brand"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            marginBottom: 24,
+            justifyContent: "center",
+          }}
+        >
           <div className="brand-mark">R</div>
-          <div>
-            <strong>RIA Ledger</strong>
-            <span>Business intelligence</span>
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <strong style={{ fontSize: 16, fontWeight: 700, color: "var(--ink)", lineHeight: 1.2 }}>
+              RIA Ledger
+            </strong>
+            <span style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+              Business intelligence
+            </span>
           </div>
         </div>
 

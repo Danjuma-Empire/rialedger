@@ -39,11 +39,24 @@ export default function ForgotPasswordPage() {
     <main className="login-page">
       <div className="login-ambient" />
       <section className="login-shell">
-        <div className="login-brand">
+        <div
+          className="login-brand"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            marginBottom: 24,
+            justifyContent: "center",
+          }}
+        >
           <div className="brand-mark">R</div>
-          <div>
-            <strong>RIA Ledger</strong>
-            <span>Business intelligence</span>
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <strong style={{ fontSize: 16, fontWeight: 700, color: "var(--ink)", lineHeight: 1.2 }}>
+              RIA Ledger
+            </strong>
+            <span style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+              Business intelligence
+            </span>
           </div>
         </div>
 
