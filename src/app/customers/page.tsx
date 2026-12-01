@@ -1,15 +1,33 @@
 "use client";
 
 import {
-  ArrowLeft,
+  ArrowDownToLine,
+  Award,
+  Check,
+  Copy,
+  CreditCard,
+  Edit3,
+  Eye,
   LoaderCircle,
+  MessageCircle,
+  Package,
   Plus,
+  ReceiptText,
   Search,
+  ShoppingBag,
   Users,
   X,
 } from "lucide-react";
-import React, { FormEvent, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import React, { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "../../components/AppShell";
+import {
+  ReceiptPayload,
+  buildWhatsAppDebtReminderText,
+  buildWhatsAppReceiptText,
+  downloadReceiptPdf,
+  openWhatsAppWithText,
+} from "../../lib/receipts";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 import { useWorkspace } from "../../lib/workspace-context";
 
@@ -22,21 +40,75 @@ interface Customer {
   created_at: string;
 }
 
+interface OrderLine {
+  id: string;
+  item_id: string;
+  quantity: number;
+  unit_list_price: number;
+  unit_discount: number;
+  unit_sold_price: number;
+  catalog_items:
+    | { id: string; name: string; sku: string; category: string }
+    | { id: string; name: string; sku: string; category: string }[]
+    | null;
+}
+
+interface CustomerOrder {
+  id: string;
+  order_code: string;
+  customer_id: string | null;
+  sale_date: string;
+  sales_channel: string;
+  gross_total: number;
+  discount_total: number;
+  net_total: number;
+  payment_status: string;
+  amount_paid: number;
+  notes: string | null;
+  sales_order_items: OrderLine[];
+}
+
+function unwrap<T>(val: T | T[] | null | undefined): T | null {
+  if (!val) return null;
+  return Array.isArray(val) ? (val[0] ?? null) : val;
+}
+
+function formatMoneyKobo(kobo: number, currency = "NGN") {
+  return `${currency} ${(kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: 0 })}`;
+}
+
 export default function CustomersPage() {
-  const { workspaceId, currency } = useWorkspace();
+  const { workspace, workspaceId, currency } = useWorkspace();
 
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [search, setSearch] = useState("");
+  const [filterMode, setFilterMode] = useState<"ALL" | "REPEAT" | "OWING" | "NO_ORDERS">("ALL");
+  const [sortBy, setSortBy] = useState<"SPENT_DESC" | "ORDERS_DESC" | "RECENT_DESC" | "DEBT_DESC" | "NAME_ASC">("SPENT_DESC");
+
   const [loading, setLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [editingCustomerId, setEditingCustomerId] = useState<string>("");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
 
-  // Form state
+  // Customer Detail Drawer / Modal
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const [copiedOrderCode, setCopiedOrderCode] = useState<string | null>(null);
+
+  // Add/Edit Form state
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [handleOrEmail, setHandleOrEmail] = useState("");
   const [formNotes, setFormNotes] = useState("");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const cid = params.get("customerId");
+      if (cid) setSelectedCustomerId(cid);
+    }
+  }, []);
 
   const loadCustomers = useCallback(async () => {
     if (!workspaceId) {
@@ -49,16 +121,35 @@ export default function CustomersPage() {
       setLoading(false);
       return;
     }
-    const { data, error: loadError } = await client
-      .from("customers")
-      .select("id, full_name, phone, handle_or_email, notes, created_at")
-      .eq("workspace_id", workspaceId)
-      .order("created_at", { ascending: false });
 
-    if (loadError) {
-      setError(loadError.message);
+    const [{ data: custData, error: custErr }, { data: ordData }] = await Promise.all([
+      client
+        .from("customers")
+        .select("id, full_name, phone, handle_or_email, notes, created_at")
+        .eq("workspace_id", workspaceId)
+        .order("created_at", { ascending: false }),
+      client
+        .from("sales_orders")
+        .select(`
+          id, order_code, customer_id, sale_date, sales_channel,
+          gross_total, discount_total, net_total, payment_status, amount_paid, notes,
+          sales_order_items (
+            id, item_id, quantity, unit_list_price, unit_discount, unit_sold_price,
+            catalog_items ( id, name, sku, category )
+          )
+        `)
+        .eq("workspace_id", workspaceId)
+        .eq("is_voided", false)
+        .order("sale_date", { ascending: false }),
+    ]);
+
+    if (custErr) {
+      setError(custErr.message);
     } else {
-      setCustomers((data ?? []) as Customer[]);
+      setCustomers((custData ?? []) as Customer[]);
+    }
+    if (ordData) {
+      setOrders(ordData as unknown as CustomerOrder[]);
     }
     setLoading(false);
   }, [workspaceId]);
@@ -66,6 +157,26 @@ export default function CustomersPage() {
   useEffect(() => {
     void loadCustomers();
   }, [loadCustomers]);
+
+  function openNewCustomerForm() {
+    setEditingCustomerId("");
+    setFullName("");
+    setPhone("");
+    setHandleOrEmail("");
+    setFormNotes("");
+    setError("");
+    setShowAddForm(true);
+  }
+
+  function openEditCustomerForm(c: Customer) {
+    setEditingCustomerId(c.id);
+    setFullName(c.full_name);
+    setPhone(c.phone || "");
+    setHandleOrEmail(c.handle_or_email || "");
+    setFormNotes(c.notes || "");
+    setError("");
+    setShowAddForm(true);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -85,17 +196,22 @@ export default function CustomersPage() {
       return;
     }
 
-    const { error: insertError } = await client.from("customers").insert({
+    const payload = {
       workspace_id: workspaceId,
       full_name: fullName.trim(),
       phone: phone.trim() || null,
       handle_or_email: handleOrEmail.trim() || null,
       notes: formNotes.trim() || null,
-    });
+    };
 
-    if (insertError) {
-      setError(insertError.message);
+    const { error: saveErr } = editingCustomerId
+      ? await client.from("customers").update(payload).eq("id", editingCustomerId)
+      : await client.from("customers").insert(payload);
+
+    if (saveErr) {
+      setError(saveErr.message);
     } else {
+      setEditingCustomerId("");
       setFullName("");
       setPhone("");
       setHandleOrEmail("");
@@ -106,28 +222,146 @@ export default function CustomersPage() {
     setIsSaving(false);
   }
 
-  const filtered = customers.filter(
-    (c) =>
-      c.full_name.toLowerCase().includes(search.toLowerCase()) ||
-      (c.phone || "").includes(search) ||
-      (c.handle_or_email || "").toLowerCase().includes(search.toLowerCase())
+  // Aggregate lifetime stats per customer
+  const customerWithStats = useMemo(() => {
+    const ordersByCust = new Map<string, CustomerOrder[]>();
+    for (const o of orders) {
+      if (!o.customer_id) continue;
+      const arr = ordersByCust.get(o.customer_id) || [];
+      arr.push(o);
+      ordersByCust.set(o.customer_id, arr);
+    }
+
+    return customers.map((c) => {
+      const custOrders = ordersByCust.get(c.id) || [];
+      const orderCount = custOrders.length;
+      const totalSpent = custOrders.reduce((s, o) => s + Number(o.net_total || 0), 0);
+      const totalPaid = custOrders.reduce((s, o) => s + Number(o.amount_paid || 0), 0);
+      const balanceDue = Math.max(0, totalSpent - totalPaid);
+      const totalItems = custOrders.reduce(
+        (s, o) => s + (o.sales_order_items || []).reduce((ls, l) => ls + Number(l.quantity), 0),
+        0
+      );
+      const lastOrderDate = custOrders[0]?.sale_date.slice(0, 10) || "";
+
+      // Item aggregation across orders
+      const itemCounts = new Map<string, { name: string; sku: string; category: string; qty: number; spentKobo: number }>();
+      for (const o of custOrders) {
+        for (const l of o.sales_order_items || []) {
+          const cat = unwrap(l.catalog_items);
+          const key = l.item_id;
+          const prev = itemCounts.get(key) || {
+            name: cat?.name || "Product",
+            sku: cat?.sku || "—",
+            category: cat?.category || "",
+            qty: 0,
+            spentKobo: 0,
+          };
+          prev.qty += Number(l.quantity);
+          prev.spentKobo += Math.max(0, Number(l.quantity) * Number(l.unit_list_price || 0) - Number(l.unit_discount || 0));
+          itemCounts.set(key, prev);
+        }
+      }
+
+      const purchasedProducts = Array.from(itemCounts.values()).sort((a, b) => b.qty - a.qty);
+
+      return {
+        customer: c,
+        orders: custOrders,
+        orderCount,
+        totalItems,
+        totalSpent,
+        totalPaid,
+        balanceDue,
+        lastOrderDate,
+        purchasedProducts,
+      };
+    });
+  }, [customers, orders]);
+
+  const kpiSummary = useMemo(() => {
+    const repeatBuyers = customerWithStats.filter((x) => x.orderCount >= 2).length;
+    const trackedRevenue = customerWithStats.reduce((s, x) => s + x.totalSpent, 0);
+    const totalOwing = customerWithStats.reduce((s, x) => s + x.balanceDue, 0);
+    return { repeatBuyers, trackedRevenue, totalOwing };
+  }, [customerWithStats]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = customerWithStats.filter(({ customer: c, orderCount, balanceDue }) => {
+      if (filterMode === "REPEAT" && orderCount < 2) return false;
+      if (filterMode === "OWING" && balanceDue <= 0) return false;
+      if (filterMode === "NO_ORDERS" && orderCount > 0) return false;
+
+      if (q) {
+        const match =
+          c.full_name.toLowerCase().includes(q) ||
+          (c.phone || "").toLowerCase().includes(q) ||
+          (c.handle_or_email || "").toLowerCase().includes(q) ||
+          (c.notes || "").toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === "ORDERS_DESC") return b.orderCount - a.orderCount || b.totalSpent - a.totalSpent;
+      if (sortBy === "RECENT_DESC") return b.lastOrderDate.localeCompare(a.lastOrderDate);
+      if (sortBy === "DEBT_DESC") return b.balanceDue - a.balanceDue;
+      if (sortBy === "NAME_ASC") return a.customer.full_name.localeCompare(b.customer.full_name);
+      return b.totalSpent - a.totalSpent || b.orderCount - a.orderCount;
+    });
+  }, [customerWithStats, search, filterMode, sortBy]);
+
+  const selectedEntry = useMemo(
+    () => customerWithStats.find((x) => x.customer.id === selectedCustomerId) || null,
+    [customerWithStats, selectedCustomerId]
   );
+
+  function orderToReceipt(order: CustomerOrder, customer: Customer): ReceiptPayload {
+    return {
+      businessName: workspace?.business_name || "RIA Ledger",
+      orderCode: order.order_code,
+      saleDate: order.sale_date.slice(0, 10),
+      currency,
+      customerName: customer.full_name,
+      customerPhone: customer.phone,
+      channel: order.sales_channel,
+      paymentStatus: order.payment_status,
+      grossTotalNaira: order.gross_total / 100,
+      discountTotalNaira: order.discount_total / 100,
+      netTotalNaira: order.net_total / 100,
+      amountPaidNaira: order.amount_paid / 100,
+      notes: order.notes,
+      items: (order.sales_order_items || []).map((l) => {
+        const cat = unwrap(l.catalog_items);
+        return {
+          name: cat?.name || "Product",
+          sku: cat?.sku,
+          quantity: Number(l.quantity),
+          unitPriceNaira: l.unit_list_price / 100,
+          discountNaira: l.unit_discount / 100,
+        };
+      }),
+    };
+  }
 
   return (
     <AppShell
-      pageTitle="Customer Directory"
-      pageKicker="Buyers & CRM"
+      pageTitle="Customer Directory & CRM"
+      pageKicker="Buyers, Loyalty & Purchase History"
       actions={
         <button
           className="primary-button"
           type="button"
-          onClick={() => setShowAddForm((v) => !v)}
+          onClick={() => (showAddForm ? setShowAddForm(false) : openNewCustomerForm())}
         >
           {showAddForm ? <X size={16} /> : <Plus size={16} />}
           {showAddForm ? "Close" : "Add customer"}
         </button>
       }
     >
+      {/* KPI Strip */}
       <section className="metric-grid">
         <article className="metric-card">
           <div className="metric-heading">
@@ -139,15 +373,58 @@ export default function CustomersPage() {
             <span>Registered customer profiles</span>
           </div>
         </article>
+
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Repeat VIP buyers</span>
+            <span className="metric-icon blue"><Award size={17} /></span>
+          </div>
+          <strong>{kpiSummary.repeatBuyers}</strong>
+          <div className="metric-note">
+            <span>Customers with 2+ purchases</span>
+          </div>
+        </article>
+
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Tracked customer spend</span>
+            <span className="metric-icon ochre"><ShoppingBag size={17} /></span>
+          </div>
+          <strong>{formatMoneyKobo(kpiSummary.trackedRevenue, currency)}</strong>
+          <div className="metric-note">
+            <span>Total sales linked to customers</span>
+          </div>
+        </article>
+
+        <article className="metric-card">
+          <div className="metric-heading">
+            <span>Balances owing</span>
+            <span className="metric-icon rose"><CreditCard size={17} /></span>
+          </div>
+          <strong style={{ color: kpiSummary.totalOwing > 0 ? "var(--danger)" : "inherit" }}>
+            {formatMoneyKobo(kpiSummary.totalOwing, currency)}
+          </strong>
+          <div className="metric-note">
+            {kpiSummary.totalOwing > 0 ? (
+              <Link href="/sales?tab=debts" style={{ color: "var(--danger)", fontWeight: 600, textDecoration: "none" }}>
+                Collect in Receivables →
+              </Link>
+            ) : (
+              <span>All customer accounts settled</span>
+            )}
+          </div>
+        </article>
       </section>
 
-      {/* Add Customer Form */}
+      {/* Add / Edit Customer Form */}
       {showAddForm && (
         <section className="panel" style={{ border: "2px solid var(--teal)", marginBottom: 24 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, borderBottom: "1px solid var(--line)", paddingBottom: 12 }}>
             <div>
-              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Add New Customer</h3>
-              <p style={{ color: "var(--muted)", fontSize: 12 }}>Store contacts to link against sales orders and receivables</p>
+              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>
+                {editingCustomerId ? "Edit Customer Profile" : "Add New Customer"}
+              </h3>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>Store contacts to link against sales orders, repeat purchases, and receipts</p>
             </div>
             <button
               type="button"
@@ -172,9 +449,9 @@ export default function CustomersPage() {
               </div>
 
               <div className="form-group">
-                <label>Phone number</label>
+                <label>WhatsApp / Phone number</label>
                 <input
-                  placeholder="e.g. +234 802 000 0000"
+                  placeholder="e.g. 0802 000 0000"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                 />
@@ -192,7 +469,7 @@ export default function CustomersPage() {
               <div className="form-group" style={{ gridColumn: "span 3" }}>
                 <label>Notes <small>(optional)</small></label>
                 <input
-                  placeholder="e.g. VIP buyer, preferred delivery location Victoria Island"
+                  placeholder="e.g. VIP buyer, prefers gold chronographs, delivery Victoria Island"
                   value={formNotes}
                   onChange={(e) => setFormNotes(e.target.value)}
                 />
@@ -218,8 +495,8 @@ export default function CustomersPage() {
                 className="primary-button"
                 disabled={isSaving}
               >
-                {isSaving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}
-                {isSaving ? "Saving…" : "Save customer"}
+                {isSaving ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}
+                {isSaving ? "Saving…" : editingCustomerId ? "Update customer" : "Save customer"}
               </button>
             </div>
           </form>
@@ -228,34 +505,58 @@ export default function CustomersPage() {
 
       {/* Directory Table */}
       <section className="panel" style={{ padding: 0 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 20px", borderBottom: "1px solid var(--line)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, border: "1px solid var(--line)", borderRadius: 6, padding: "0 12px", background: "#fff", width: 360 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 20px", borderBottom: "1px solid var(--line)", flexWrap: "wrap", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, border: "1px solid var(--line)", borderRadius: 6, padding: "0 12px", background: "#fff", flex: "1 1 280px" }}>
             <Search size={16} style={{ color: "var(--muted)" }} />
             <input
               style={{ border: 0, padding: "9px 0", outline: 0, width: "100%", fontSize: 13 }}
-              placeholder="Search by customer name, phone, or handle…"
+              placeholder="Search by customer name, phone, handle, or notes…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <span style={{ fontSize: 12, color: "var(--muted)" }}>{filtered.length} customers found</span>
+
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <select
+              value={filterMode}
+              onChange={(e) => setFilterMode(e.target.value as typeof filterMode)}
+              style={{ width: 185, padding: "8px 10px", fontSize: 13 }}
+            >
+              <option value="ALL">All customers</option>
+              <option value="REPEAT">Repeat buyers (2+ orders)</option>
+              <option value="OWING">Has balance owing</option>
+              <option value="NO_ORDERS">No purchases yet</option>
+            </select>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              style={{ width: 205, padding: "8px 10px", fontSize: 13 }}
+            >
+              <option value="SPENT_DESC">Sort: Highest spender</option>
+              <option value="ORDERS_DESC">Sort: Most orders</option>
+              <option value="RECENT_DESC">Sort: Latest purchase</option>
+              <option value="DEBT_DESC">Sort: Highest balance due</option>
+              <option value="NAME_ASC">Sort: Name (A–Z)</option>
+            </select>
+          </div>
         </div>
 
         {loading ? (
           <div className="empty-panel compact">
             <LoaderCircle size={20} className="spin" />
-            <span>Loading customers…</span>
+            <span>Loading customers &amp; purchase history…</span>
           </div>
         ) : filtered.length === 0 ? (
           <div className="empty-panel" style={{ padding: "40px 20px" }}>
             <Users size={32} style={{ color: "var(--teal)" }} />
-            <strong>{search ? "No customers match your search" : "No customers registered yet"}</strong>
-            <span>{search ? "Try searching with a different term." : "Add buyers to easily attach customer details to sales orders."}</span>
+            <strong>{search || filterMode !== "ALL" ? "No customers match your filter" : "No customers registered yet"}</strong>
+            <span>{search || filterMode !== "ALL" ? "Try clearing your filters or search keywords." : "Add buyers to track repeat purchases and send WhatsApp receipts."}</span>
             <button
               className="primary-button"
               type="button"
               style={{ marginTop: 14 }}
-              onClick={() => setShowAddForm(true)}
+              onClick={openNewCustomerForm}
             >
               <Plus size={16} /> Add first customer
             </button>
@@ -265,23 +566,86 @@ export default function CustomersPage() {
             <table className="app-table">
               <thead>
                 <tr>
-                  <th>Customer name</th>
-                  <th>Phone contact</th>
-                  <th>Handle / Email</th>
-                  <th>Notes</th>
-                  <th>Date joined</th>
+                  <th>Customer</th>
+                  <th>Contact</th>
+                  <th>Orders &amp; Items</th>
+                  <th>Total Spent</th>
+                  <th>Balance</th>
+                  <th>Last Purchase</th>
+                  <th style={{ textAlign: "right" }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((c) => (
-                  <tr key={c.id}>
+                {filtered.map(({ customer: c, orderCount, totalItems, totalSpent, balanceDue, lastOrderDate }) => (
+                  <tr
+                    key={c.id}
+                    style={{ cursor: "pointer" }}
+                    onClick={() => setSelectedCustomerId(c.id)}
+                  >
                     <td>
-                      <strong style={{ fontSize: 14 }}>{c.full_name}</strong>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <strong style={{ fontSize: 14 }}>{c.full_name}</strong>
+                        {orderCount >= 2 && (
+                          <span className="stock-badge healthy" style={{ padding: "2px 6px", fontSize: 10.5 }}>
+                            ★ Repeat
+                          </span>
+                        )}
+                      </div>
+                      {c.notes && (
+                        <span style={{ display: "block", fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
+                          {c.notes}
+                        </span>
+                      )}
                     </td>
-                    <td>{c.phone || "—"}</td>
-                    <td>{c.handle_or_email || "—"}</td>
-                    <td style={{ color: "var(--muted)", fontSize: 12.5 }}>{c.notes || "—"}</td>
-                    <td>{c.created_at.slice(0, 10)}</td>
+                    <td>
+                      <div style={{ fontSize: 13 }}>{c.phone || "—"}</div>
+                      <span style={{ fontSize: 11.5, color: "var(--muted)" }}>{c.handle_or_email || ""}</span>
+                    </td>
+                    <td>
+                      <strong style={{ fontSize: 14 }}>{orderCount}</strong>{" "}
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                        {orderCount === 1 ? "order" : "orders"} · {totalItems} {totalItems === 1 ? "item" : "items"}
+                      </span>
+                    </td>
+                    <td>
+                      <strong>{formatMoneyKobo(totalSpent, currency)}</strong>
+                    </td>
+                    <td>
+                      {balanceDue > 0 ? (
+                        <span className="stock-badge danger">
+                          Owes {formatMoneyKobo(balanceDue, currency)}
+                        </span>
+                      ) : orderCount > 0 ? (
+                        <span className="stock-badge healthy">Settled</span>
+                      ) : (
+                        <span style={{ color: "var(--muted)", fontSize: 12 }}>—</span>
+                      )}
+                    </td>
+                    <td style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                      {lastOrderDate || "No orders yet"}
+                    </td>
+                    <td style={{ textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
+                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                        <button
+                          type="button"
+                          className="outline-button"
+                          style={{ padding: "5px 10px", fontSize: 12 }}
+                          onClick={() => setSelectedCustomerId(c.id)}
+                          title="View purchase history"
+                        >
+                          <Eye size={13} /> History
+                        </button>
+                        <button
+                          type="button"
+                          className="outline-button"
+                          style={{ padding: "5px 8px" }}
+                          onClick={() => openEditCustomerForm(c)}
+                          title="Edit customer"
+                        >
+                          <Edit3 size={13} />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -289,6 +653,256 @@ export default function CustomersPage() {
           </div>
         )}
       </section>
+
+      {/* ── MODAL: CUSTOMER PURCHASE HISTORY & ITEMIZED CRM DETAIL ── */}
+      {selectedEntry && (
+        <div className="modal-overlay" onClick={() => setSelectedCustomerId(null)}>
+          <div
+            className="modal-dialog"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: "min(820px, 100%)", maxHeight: "90vh", overflowY: "auto" }}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">Customer Purchase Profile</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <h3>{selectedEntry.customer.full_name}</h3>
+                  {selectedEntry.orderCount >= 2 && (
+                    <span className="stock-badge healthy">★ Repeat Buyer ({selectedEntry.orderCount} orders)</span>
+                  )}
+                </div>
+                <p>
+                  {selectedEntry.customer.phone || "No phone"} · {selectedEntry.customer.handle_or_email || "No handle"}
+                  {selectedEntry.customer.notes ? ` · ${selectedEntry.customer.notes}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setSelectedCustomerId(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Quick Actions Bar */}
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 18 }}>
+              <Link
+                href={`/sales?tab=record&customerId=${selectedEntry.customer.id}`}
+                className="primary-button"
+                style={{ padding: "8px 14px", fontSize: 12.5 }}
+              >
+                <Plus size={14} /> Record new sale for {selectedEntry.customer.full_name.split(" ")[0]}
+              </Link>
+              {selectedEntry.customer.phone && (
+                <button
+                  type="button"
+                  className="outline-button"
+                  style={{ padding: "8px 14px", fontSize: 12.5, color: "#15803d", borderColor: "#bbf7d0" }}
+                  onClick={() =>
+                    openWhatsAppWithText(
+                      `Hello ${selectedEntry.customer.full_name.split(" ")[0]}, thank you for shopping with *${workspace?.business_name || "us"}*!`,
+                      selectedEntry.customer.phone
+                    )
+                  }
+                >
+                  <MessageCircle size={14} /> Message on WhatsApp
+                </button>
+              )}
+              <button
+                type="button"
+                className="outline-button"
+                style={{ padding: "8px 12px", fontSize: 12.5 }}
+                onClick={() => {
+                  const cust = selectedEntry.customer;
+                  setSelectedCustomerId(null);
+                  openEditCustomerForm(cust);
+                }}
+              >
+                <Edit3 size={14} /> Edit details
+              </button>
+            </div>
+
+            {/* 4 Mini Summary Metrics */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginBottom: 20 }}>
+              <div style={{ background: "#edf7f4", padding: "12px 14px", borderRadius: 8 }}>
+                <span style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", display: "block" }}>Lifetime Spend</span>
+                <strong style={{ fontSize: 17, color: "var(--teal-dark)" }}>
+                  {formatMoneyKobo(selectedEntry.totalSpent, currency)}
+                </strong>
+              </div>
+              <div style={{ background: "#f7f5ef", padding: "12px 14px", borderRadius: 8 }}>
+                <span style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", display: "block" }}>Total Orders</span>
+                <strong style={{ fontSize: 17 }}>{selectedEntry.orderCount}</strong>
+              </div>
+              <div style={{ background: "#f7f5ef", padding: "12px 14px", borderRadius: 8 }}>
+                <span style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", display: "block" }}>Items Bought</span>
+                <strong style={{ fontSize: 17 }}>{selectedEntry.totalItems} units</strong>
+              </div>
+              <div style={{ background: selectedEntry.balanceDue > 0 ? "#fef2f2" : "#f7f5ef", padding: "12px 14px", borderRadius: 8 }}>
+                <span style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", display: "block" }}>Balance Due</span>
+                <strong style={{ fontSize: 17, color: selectedEntry.balanceDue > 0 ? "var(--danger)" : "var(--teal-dark)" }}>
+                  {formatMoneyKobo(selectedEntry.balanceDue, currency)}
+                </strong>
+              </div>
+            </div>
+
+            {/* Aggregated Products Bought */}
+            {selectedEntry.purchasedProducts.length > 0 && (
+              <div style={{ marginBottom: 20 }}>
+                <h4 style={{ fontFamily: "Georgia, serif", fontSize: 15, marginBottom: 10 }}>
+                  Everything {selectedEntry.customer.full_name.split(" ")[0]} Has Bought
+                </h4>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {selectedEntry.purchasedProducts.map((p) => (
+                    <div
+                      key={p.sku + p.name}
+                      style={{
+                        background: "#fff",
+                        border: "1px solid var(--line)",
+                        borderRadius: 6,
+                        padding: "7px 12px",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <strong style={{ color: "var(--teal-dark)" }}>{p.qty}×</strong>{" "}
+                      <strong>{p.name}</strong>{" "}
+                      <span style={{ color: "var(--muted)", fontSize: 11 }}>
+                        ({formatMoneyKobo(p.spentKobo, currency)})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Order-by-Order History */}
+            <div>
+              <h4 style={{ fontFamily: "Georgia, serif", fontSize: 15, marginBottom: 10 }}>
+                Order-by-Order History ({selectedEntry.orders.length})
+              </h4>
+
+              {selectedEntry.orders.length === 0 ? (
+                <div className="empty-panel compact" style={{ border: "1px dashed var(--line)", borderRadius: 8 }}>
+                  <Package size={24} style={{ color: "var(--teal)" }} />
+                  <strong>No sales orders linked yet</strong>
+                  <span>Select this customer when recording a sale to track their orders here.</span>
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {selectedEntry.orders.map((ord) => {
+                    const receipt = orderToReceipt(ord, selectedEntry.customer);
+                    const ordBal = Math.max(0, ord.net_total - ord.amount_paid);
+                    const txt = buildWhatsAppReceiptText(receipt);
+
+                    return (
+                      <div
+                        key={ord.id}
+                        style={{
+                          background: "#fff",
+                          border: "1px solid var(--line)",
+                          borderRadius: 8,
+                          padding: 14,
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                          <div>
+                            <strong style={{ fontSize: 14 }}>{ord.order_code}</strong>{" "}
+                            <span style={{ color: "var(--muted)", fontSize: 12 }}>
+                              · {ord.sale_date.slice(0, 10)} · {ord.sales_channel.replace("_", " ")}
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            <span
+                              className={`stock-badge ${
+                                ord.payment_status === "PAID"
+                                  ? "healthy"
+                                  : ord.payment_status === "PARTIAL"
+                                    ? "warning"
+                                    : "danger"
+                              }`}
+                            >
+                              {ord.payment_status}
+                            </span>
+                            <strong style={{ fontSize: 14.5 }}>{formatMoneyKobo(ord.net_total, currency)}</strong>
+                          </div>
+                        </div>
+
+                        <div style={{ background: "#faf8f3", borderRadius: 6, padding: "8px 12px", fontSize: 12.5, marginBottom: 10 }}>
+                          {(ord.sales_order_items || []).map((l) => {
+                            const cat = unwrap(l.catalog_items);
+                            return (
+                              <div key={l.id} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0" }}>
+                                <span>
+                                  <strong>{l.quantity}×</strong> {cat?.name || "Item"}{" "}
+                                  <span style={{ color: "var(--muted)", fontSize: 11 }}>({cat?.sku || "—"})</span>
+                                </span>
+                                <span>{formatMoneyKobo(l.unit_sold_price * l.quantity, currency)}</span>
+                              </div>
+                            );
+                          })}
+                          {ordBal > 0 && (
+                            <div style={{ color: "var(--danger)", fontWeight: 600, marginTop: 4, borderTop: "1px dashed #e5e0d5", paddingTop: 4 }}>
+                              Balance owing: {formatMoneyKobo(ordBal, currency)}
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                          <button
+                            type="button"
+                            className="outline-button"
+                            style={{ padding: "5px 10px", fontSize: 12, color: "#15803d", borderColor: "#bbf7d0" }}
+                            onClick={() => openWhatsAppWithText(txt, selectedEntry.customer.phone)}
+                          >
+                            <MessageCircle size={13} /> WhatsApp Receipt
+                          </button>
+                          {ordBal > 0 && (
+                            <button
+                              type="button"
+                              className="outline-button"
+                              style={{ padding: "5px 10px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
+                              onClick={() =>
+                                openWhatsAppWithText(
+                                  buildWhatsAppDebtReminderText(receipt),
+                                  selectedEntry.customer.phone
+                                )
+                              }
+                            >
+                              <ReceiptText size={13} /> Debt Reminder
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="outline-button"
+                            style={{ padding: "5px 10px", fontSize: 12 }}
+                            onClick={() => {
+                              navigator.clipboard.writeText(txt);
+                              setCopiedOrderCode(ord.order_code);
+                              setTimeout(() => setCopiedOrderCode(null), 2000);
+                            }}
+                          >
+                            {copiedOrderCode === ord.order_code ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedOrderCode === ord.order_code ? "Copied" : "Copy"}
+                          </button>
+                          <button
+                            type="button"
+                            className="outline-button"
+                            style={{ padding: "5px 10px", fontSize: 12 }}
+                            onClick={() => downloadReceiptPdf(receipt)}
+                          >
+                            <ArrowDownToLine size={13} /> PDF
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

@@ -3,15 +3,19 @@
 import {
   AlertTriangle,
   ArrowUpDown,
+  Check,
   CheckCircle2,
+  Copy,
   DollarSign,
   Edit3,
+  FileSpreadsheet,
   Filter,
   LoaderCircle,
   Package,
   Plus,
   Search,
   SlidersHorizontal,
+  Tag,
   Trash2,
   TrendingUp,
   X,
@@ -50,7 +54,7 @@ function formatNaira(kobo: number, currency = "NGN") {
 }
 
 export default function InventoryPage() {
-  const { workspaceId, currency, isLoading: wsLoading } = useWorkspace();
+  const { workspace, workspaceId, currency, isLoading: wsLoading } = useWorkspace();
 
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -81,10 +85,11 @@ export default function InventoryPage() {
   const [showReorderModal, setShowReorderModal] = useState(false);
   const [copiedList, setCopiedList] = useState(false);
 
-  // Filter state
+  // Filter & Sort state
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState("ALL");
   const [filterStatus, setFilterStatus] = useState("ALL");
+  const [sortBy, setSortBy] = useState<"NEWEST" | "NAME_ASC" | "STOCK_ASC" | "PRICE_DESC" | "MARGIN_DESC">("NEWEST");
 
   useEffect(() => {
     if (workspaceId) {
@@ -405,14 +410,43 @@ export default function InventoryPage() {
     }
   }
 
-  // Categories list for filtering
+  // Ordered industry groups (workspace's primary industry first)
+  const orderedIndustries = useMemo(() => {
+    const primaryId = workspace?.industry_category;
+    if (!primaryId) return INDUSTRY_CATEGORIES;
+    return [...INDUSTRY_CATEGORIES].sort((a, b) => {
+      if (a.id === primaryId) return -1;
+      if (b.id === primaryId) return 1;
+      return 0;
+    });
+  }, [workspace?.industry_category]);
+
+  function handleSaveCustomCategory() {
+    if (!workspaceId || !customCatName.trim()) return;
+    const saved = saveWorkspaceCustomCategory(
+      workspaceId,
+      customCatName.trim(),
+      customCatPrefix.trim() || undefined
+    );
+    setCustomCategories(getWorkspaceCustomCategories(workspaceId));
+    setCategory(saved.name);
+    if (!editItemId) {
+      setSku(generateSmartSku(saved.name, inventory.map((i) => i.sku), name));
+    }
+    setCustomCatName("");
+    setCustomCatPrefix("");
+    setShowCustomCatInput(false);
+  }
+
+  // Categories list for filtering (inventory used categories + custom + defaults)
   const allCategoryOptions = useMemo(() => {
     const set = new Set([
-      ...LUXURY_CATEGORIES.map((c) => c.name),
       ...inventory.map((item) => item.category).filter(Boolean),
+      ...customCategories.map((c) => c.name),
+      ...ALL_DEFAULT_SUBCATEGORIES.map((c) => c.name),
     ]);
     return Array.from(set);
-  }, [inventory]);
+  }, [inventory, customCategories]);
 
   // Total valuation at WAC
   const totalStockAtWac = useMemo(() => {
@@ -442,7 +476,7 @@ export default function InventoryPage() {
     if (lowStockItems.length === 0) return;
 
     const lines = [
-      `📦 *RESTOCK SHOPPING LIST* — RIA Luxe`,
+      `📦 *RESTOCK SHOPPING LIST* — ${workspace?.business_name || "RIA Ledger"}`,
       `📅 Generated: ${new Date().toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}`,
       `━━━━━━━━━━━━━━━━━━━━━━━━`,
       ...lowStockItems.map((item, idx) => {
@@ -494,9 +528,9 @@ export default function InventoryPage() {
     XLSX.writeFile(wb, `ria-reorder-sheet-${new Date().toISOString().slice(0, 10)}.xlsx`);
   }
 
-  // Filtered inventory list
+  // Filtered & sorted inventory list
   const filteredList = useMemo(() => {
-    return inventory.filter((item) => {
+    const filtered = inventory.filter((item) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matches =
@@ -519,7 +553,19 @@ export default function InventoryPage() {
       }
       return true;
     });
-  }, [inventory, searchQuery, filterCategory, filterStatus]);
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === "NAME_ASC") return a.name.localeCompare(b.name);
+      if (sortBy === "STOCK_ASC") return Number(a.stock_on_hand) - Number(b.stock_on_hand);
+      if (sortBy === "PRICE_DESC") return Number(b.selling_price) - Number(a.selling_price);
+      if (sortBy === "MARGIN_DESC") {
+        const marginA = a.selling_price > 0 ? (a.selling_price - a.weighted_avg_cost) / a.selling_price : 0;
+        const marginB = b.selling_price > 0 ? (b.selling_price - b.weighted_avg_cost) / b.selling_price : 0;
+        return marginB - marginA;
+      }
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+  }, [inventory, searchQuery, filterCategory, filterStatus, sortBy]);
 
   return (
     <AppShell
@@ -671,6 +717,19 @@ export default function InventoryPage() {
               <option value="HEALTHY">In stock</option>
               <option value="LOW">Low stock alert</option>
               <option value="OUT">Out of stock</option>
+            </select>
+
+            <select
+              style={{ padding: "8px 12px", border: "1px solid var(--line)", borderRadius: 6, background: "#fff", fontSize: 13 }}
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              aria-label="Sort inventory"
+            >
+              <option value="NEWEST">Sort: Newest first</option>
+              <option value="NAME_ASC">Sort: Name (A–Z)</option>
+              <option value="STOCK_ASC">Sort: Lowest stock</option>
+              <option value="PRICE_DESC">Sort: Highest price</option>
+              <option value="MARGIN_DESC">Sort: Highest margin</option>
             </select>
           </div>
         </div>
@@ -885,28 +944,67 @@ export default function InventoryPage() {
                   />
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1.1fr 0.9fr", gap: 12 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1.15fr 0.85fr", gap: 12 }}>
                   <div className="form-group">
-                    <label>
-                      Category *
-                    </label>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                      <label style={{ margin: 0 }}>
+                        Category *
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomCatInput((v) => !v)}
+                        style={{ background: "none", border: 0, color: "var(--teal)", fontSize: 11, cursor: "pointer", textDecoration: "underline", padding: 0 }}
+                      >
+                        {showCustomCatInput ? "Cancel new" : "+ Add custom category"}
+                      </button>
+                    </div>
                     <select
                       value={category}
                       onChange={(e) => handleCategoryChange(e.target.value)}
                       required
                       style={{ padding: "9px 12px", border: "1px solid var(--line)", borderRadius: 6, background: "#fff", fontSize: 13 }}
                     >
-                      {LUXURY_CATEGORIES.map((cat) => (
-                        <option key={cat.name} value={cat.name}>
-                          {cat.icon} {cat.name} ({cat.prefix})
-                        </option>
+                      {customCategories.length > 0 && (
+                        <optgroup label="🏷️ Your Custom Categories">
+                          {customCategories.map((cat) => (
+                            <option key={`custom-${cat.name}`} value={cat.name}>
+                              {cat.icon} {cat.name} ({cat.prefix})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {orderedIndustries.map((ind) => (
+                        <optgroup key={ind.id} label={`${ind.icon} ${ind.label}`}>
+                          {ind.subcategories.map((cat) => (
+                            <option key={`${ind.id}-${cat.name}`} value={cat.name}>
+                              {cat.icon} {cat.name} ({cat.prefix})
+                            </option>
+                          ))}
+                        </optgroup>
                       ))}
-                      {allCategoryOptions
-                        .filter((c) => !LUXURY_CATEGORIES.some((lc) => lc.name === c))
-                        .map((c) => (
-                          <option key={c} value={c}>{c}</option>
-                        ))}
+                      {allCategoryOptions.some(
+                        (c) =>
+                          !ALL_DEFAULT_SUBCATEGORIES.some((dc) => dc.name === c) &&
+                          !customCategories.some((cc) => cc.name === c)
+                      ) && (
+                        <optgroup label="📁 Existing Catalog Categories">
+                          {allCategoryOptions
+                            .filter(
+                              (c) =>
+                                !ALL_DEFAULT_SUBCATEGORIES.some((dc) => dc.name === c) &&
+                                !customCategories.some((cc) => cc.name === c)
+                            )
+                            .map((c) => (
+                              <option key={`existing-${c}`} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
                     </select>
+                    <small style={{ color: "var(--muted)", fontSize: 11 }}>
+                      Organized by industry; only the product category shows on catalog rows.
+                    </small>
                   </div>
 
                   <div className="form-group">
@@ -929,10 +1027,58 @@ export default function InventoryPage() {
                       required
                     />
                     <small style={{ color: "var(--muted)", fontSize: 11 }}>
-                      Smart prefix <strong>{getCategoryPrefix(category)}</strong> matches {category}
+                      Smart prefix <strong>{getCategoryPrefix(category, name)}</strong> matches {category}
                     </small>
                   </div>
                 </div>
+
+                {/* Inline Custom Category Creator */}
+                {showCustomCatInput && (
+                  <div
+                    style={{
+                      background: "#f2f7f5",
+                      border: "1px solid #bde0d7",
+                      borderRadius: 8,
+                      padding: 12,
+                      display: "grid",
+                      gridTemplateColumns: "1.4fr 0.7fr auto",
+                      gap: 10,
+                      alignItems: "end",
+                    }}
+                  >
+                    <div className="form-group">
+                      <label style={{ fontSize: 11.5 }}>New category name</label>
+                      <input
+                        placeholder="e.g. Designer Caps, Fresh Bread"
+                        value={customCatName}
+                        onChange={(e) => {
+                          setCustomCatName(e.target.value);
+                          if (!customCatPrefix) {
+                            // preview prefix automatically
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: 11.5 }}>SKU Prefix (3 letters)</label>
+                      <input
+                        maxLength={4}
+                        placeholder={customCatName ? getCategoryPrefix(customCatName) : "CAP"}
+                        value={customCatPrefix}
+                        onChange={(e) => setCustomCatPrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="primary-button"
+                      style={{ padding: "10px 14px", fontSize: 12.5 }}
+                      onClick={handleSaveCustomCategory}
+                      disabled={!customCatName.trim()}
+                    >
+                      <Tag size={14} /> Add
+                    </button>
+                  </div>
+                )}
 
                 {/* Pricing & Stock Grid */}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
@@ -1200,6 +1346,147 @@ export default function InventoryPage() {
           </div>
         </div>
       )}
+      {/* ── REORDER & RESTOCK SHEET MODAL (FEATURE 3) ── */}
+      {showReorderModal && (() => {
+        const lowStockItems = inventory.filter(
+          (item) => Number(item.stock_on_hand) <= Number(item.reorder_level)
+        );
+        const totalRestockCapital = lowStockItems.reduce((acc, item) => {
+          const needed = Math.max(2, Number(item.reorder_level) * 2 - Number(item.stock_on_hand));
+          return acc + needed * Number(item.weighted_avg_cost || 0);
+        }, 0);
+
+        return (
+          <div className="modal-overlay" onClick={() => setShowReorderModal(false)}>
+            <div
+              className="modal-dialog"
+              onClick={(e) => e.stopPropagation()}
+              style={{ width: "min(760px, 100%)", maxHeight: "90vh", overflowY: "auto" }}
+            >
+              <div className="modal-header">
+                <div>
+                  <span className="eyebrow" style={{ color: "var(--danger)" }}>Stock Replenishment Plan</span>
+                  <h3>Restock & Reorder Shopping Sheet</h3>
+                  <p>{lowStockItems.length} item(s) at or below reorder alert level — ready to share with suppliers.</p>
+                </div>
+                <button
+                  type="button"
+                  className="modal-close-btn"
+                  onClick={() => setShowReorderModal(false)}
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {lowStockItems.length === 0 ? (
+                <div className="empty-panel compact">
+                  <CheckCircle2 size={28} style={{ color: "var(--teal)" }} />
+                  <strong>All stock levels are healthy!</strong>
+                  <span>No products currently need restocking.</span>
+                </div>
+              ) : (
+                <>
+                  <div
+                    style={{
+                      background: "#fdf6e6",
+                      border: "1px solid #f5dfa6",
+                      borderRadius: 8,
+                      padding: "12px 16px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      marginBottom: 16,
+                      flexWrap: "wrap",
+                      gap: 10,
+                    }}
+                  >
+                    <div>
+                      <span style={{ fontSize: 11.5, color: "#92400e", textTransform: "uppercase", fontWeight: 700 }}>
+                        Estimated Restock Capital Needed
+                      </span>
+                      <strong style={{ display: "block", fontSize: 20, color: "var(--ink)" }}>
+                        {formatNaira(totalRestockCapital, currency)}
+                      </strong>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="outline-button"
+                        onClick={copyReorderList}
+                        style={{ padding: "8px 12px", fontSize: 12.5, background: "#fff" }}
+                      >
+                        {copiedList ? <Check size={14} style={{ color: "var(--teal)" }} /> : <Copy size={14} />}
+                        {copiedList ? "Copied for WhatsApp!" : "Copy WhatsApp list"}
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={exportReorderExcel}
+                        style={{ padding: "8px 14px", fontSize: 12.5 }}
+                      >
+                        <FileSpreadsheet size={14} /> Export Excel
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="table-wrapper" style={{ border: "1px solid var(--line)", borderRadius: 8 }}>
+                    <table className="app-table">
+                      <thead>
+                        <tr>
+                          <th>Product & SKU</th>
+                          <th>Stock left</th>
+                          <th>Suggested buy</th>
+                          <th>Unit cost</th>
+                          <th>Est. total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {lowStockItems.map((item) => {
+                          const needed = Math.max(2, Number(item.reorder_level) * 2 - Number(item.stock_on_hand));
+                          const estTotal = needed * Number(item.weighted_avg_cost || 0);
+                          return (
+                            <tr key={item.id}>
+                              <td>
+                                <strong style={{ display: "block", fontSize: 13.5 }}>{item.name}</strong>
+                                <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                                  {item.sku} · {item.category}
+                                </span>
+                              </td>
+                              <td>
+                                <span className={`stock-badge ${Number(item.stock_on_hand) === 0 ? "danger" : "warning"}`}>
+                                  {item.stock_on_hand} left (≤{item.reorder_level})
+                                </span>
+                              </td>
+                              <td>
+                                <strong style={{ color: "var(--teal-dark)" }}>+{needed} units</strong>
+                              </td>
+                              <td>{formatNaira(item.weighted_avg_cost, currency)}</td>
+                              <td>
+                                <strong>{formatNaira(estTotal, currency)}</strong>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => setShowReorderModal(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </AppShell>
   );
 }

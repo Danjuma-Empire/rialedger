@@ -315,9 +315,14 @@ export default function WorkspaceOverviewContent() {
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
         {/* Recent Activity */}
         <article className="panel" style={{ padding: 22 }}>
-          <div style={{ marginBottom: 16 }}>
-            <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Recent Activity</h3>
-            <p style={{ color: "var(--muted)", fontSize: 12 }}>Sales and cash movements</p>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+            <div>
+              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Recent Activity</h3>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>Sales and cash movements</p>
+            </div>
+            <Link href="/sales?tab=ledger" style={{ fontSize: 12, color: "var(--teal)", fontWeight: 600, textDecoration: "none" }}>
+              All sales →
+            </Link>
           </div>
 
           {recentOrders.length === 0 && recentCash.length === 0 ? (
