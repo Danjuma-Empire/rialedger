@@ -9,6 +9,7 @@ import {
   Clock,
   Copy,
   CreditCard,
+  Edit3,
   FileSpreadsheet,
   Flame,
   LoaderCircle,
@@ -29,6 +30,7 @@ import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { AppShell } from "../../components/AppShell";
+import { DeleteOrderModal, EditOrderModal } from "../../components/OrderModals";
 import {
   ALL_DEFAULT_SUBCATEGORIES,
   INDUSTRY_CATEGORIES,
@@ -184,8 +186,10 @@ export default function SalesPage() {
   const [newCustHandle, setNewCustHandle] = useState("");
   const [isAddingCust, setIsAddingCust] = useState(false);
 
-  // Receipt Modal for Historical Orders
+  // Receipt Modal, Edit Modal & Delete Modal for Historical Orders
   const [receiptOrder, setReceiptOrder] = useState<SalesOrderRecord | null>(null);
+  const [orderToEdit, setOrderToEdit] = useState<SalesOrderRecord | null>(null);
+  const [orderToDelete, setOrderToDelete] = useState<SalesOrderRecord | null>(null);
 
   // Collect Balance Payment Modal (Feature 2)
   const [collectTarget, setCollectTarget] = useState<SalesOrderRecord | null>(null);
@@ -1898,6 +1902,24 @@ export default function SalesPage() {
                               >
                                 <ReceiptText size={13} /> Receipt
                               </button>
+                              <button
+                                type="button"
+                                className="outline-button"
+                                style={{ padding: "5px 8px", fontSize: 12, color: "var(--teal)" }}
+                                onClick={() => setOrderToEdit(order)}
+                                title="Edit order, customer, date, or items"
+                              >
+                                <Edit3 size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="outline-button"
+                                style={{ padding: "5px 8px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
+                                onClick={() => setOrderToDelete(order)}
+                                title="Drop / delete order"
+                              >
+                                <Trash2 size={13} />
+                              </button>
                               {balanceDue > 0 && (
                                 <button
                                   type="button"
@@ -2663,6 +2685,38 @@ export default function SalesPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* ── MODAL: EDIT ORDER & SYNC STOCK / CASHBOOK ── */}
+      {orderToEdit && workspaceId && (
+        <EditOrderModal
+          order={orderToEdit}
+          products={products}
+          customers={customers}
+          workspaceId={workspaceId}
+          currency={currency}
+          onClose={() => setOrderToEdit(null)}
+          onSaved={(msg) => {
+            setOrderToEdit(null);
+            setNotice(msg);
+            void loadData();
+          }}
+        />
+      )}
+
+      {/* ── MODAL: DROP / DELETE ORDER ── */}
+      {orderToDelete && workspaceId && (
+        <DeleteOrderModal
+          order={orderToDelete}
+          workspaceId={workspaceId}
+          currency={currency}
+          onClose={() => setOrderToDelete(null)}
+          onDeleted={(msg) => {
+            setOrderToDelete(null);
+            setNotice(msg);
+            void loadData();
+          }}
+        />
       )}
     </AppShell>
   );

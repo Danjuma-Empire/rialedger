@@ -1,9 +1,11 @@
 "use client";
 
 import {
+  AlertTriangle,
   ArrowDownToLine,
   Award,
   Check,
+  CheckCircle2,
   Copy,
   CreditCard,
   Edit3,
@@ -15,12 +17,19 @@ import {
   ReceiptText,
   Search,
   ShoppingBag,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import React, { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "../../components/AppShell";
+import {
+  DeleteOrderModal,
+  EditOrderModal,
+  ModalProduct,
+} from "../../components/OrderModals";
+import { deleteCustomerRecord } from "../../lib/order-actions";
 import {
   ReceiptPayload,
   buildWhatsAppDebtReminderText,
@@ -47,6 +56,7 @@ interface OrderLine {
   unit_list_price: number;
   unit_discount: number;
   unit_sold_price: number;
+  unit_cogs_snapshot: number;
   catalog_items:
     | { id: string; name: string; sku: string; category: string }
     | { id: string; name: string; sku: string; category: string }[]
@@ -82,6 +92,7 @@ export default function CustomersPage() {
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [products, setProducts] = useState<ModalProduct[]>([]);
   const [search, setSearch] = useState("");
   const [filterMode, setFilterMode] = useState<"ALL" | "REPEAT" | "OWING" | "NO_ORDERS">("ALL");
   const [sortBy, setSortBy] = useState<"SPENT_DESC" | "ORDERS_DESC" | "RECENT_DESC" | "DEBT_DESC" | "NAME_ASC">("SPENT_DESC");
@@ -91,10 +102,20 @@ export default function CustomersPage() {
   const [editingCustomerId, setEditingCustomerId] = useState<string>("");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  // Delete Customer Modal
+  const [customerToDelete, setCustomerToDelete] = useState<{ customer: Customer; orderCount: number } | null>(null);
+  const [deleteOrderMode, setDeleteOrderMode] = useState<"UNLINK_ORDERS" | "DELETE_ORDERS">("UNLINK_ORDERS");
+  const [isDeletingCustomer, setIsDeletingCustomer] = useState(false);
 
   // Customer Detail Drawer / Modal
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [copiedOrderCode, setCopiedOrderCode] = useState<string | null>(null);
+
+  // Edit / Drop Order Modals inside Customer History
+  const [orderToEdit, setOrderToEdit] = useState<CustomerOrder | null>(null);
+  const [orderToDelete, setOrderToDelete] = useState<CustomerOrder | null>(null);
 
   // Add/Edit Form state
   const [fullName, setFullName] = useState("");
@@ -122,7 +143,7 @@ export default function CustomersPage() {
       return;
     }
 
-    const [{ data: custData, error: custErr }, { data: ordData }] = await Promise.all([
+    const [{ data: custData, error: custErr }, { data: ordData }, { data: prodData }] = await Promise.all([
       client
         .from("customers")
         .select("id, full_name, phone, handle_or_email, notes, created_at")
@@ -134,13 +155,19 @@ export default function CustomersPage() {
           id, order_code, customer_id, sale_date, sales_channel,
           gross_total, discount_total, net_total, payment_status, amount_paid, notes,
           sales_order_items (
-            id, item_id, quantity, unit_list_price, unit_discount, unit_sold_price,
+            id, item_id, quantity, unit_list_price, unit_discount, unit_sold_price, unit_cogs_snapshot,
             catalog_items ( id, name, sku, category )
           )
         `)
         .eq("workspace_id", workspaceId)
         .eq("is_voided", false)
         .order("sale_date", { ascending: false }),
+      client
+        .from("catalog_items")
+        .select("id, sku, name, category, stock_on_hand, weighted_avg_cost, selling_price")
+        .eq("workspace_id", workspaceId)
+        .eq("is_active", true)
+        .order("name"),
     ]);
 
     if (custErr) {
@@ -150,6 +177,9 @@ export default function CustomersPage() {
     }
     if (ordData) {
       setOrders(ordData as unknown as CustomerOrder[]);
+    }
+    if (prodData) {
+      setProducts(prodData as ModalProduct[]);
     }
     setLoading(false);
   }, [workspaceId]);
@@ -211,15 +241,54 @@ export default function CustomersPage() {
     if (saveErr) {
       setError(saveErr.message);
     } else {
+      const savedName = fullName.trim();
+      const wasEdit = Boolean(editingCustomerId);
       setEditingCustomerId("");
       setFullName("");
       setPhone("");
       setHandleOrEmail("");
       setFormNotes("");
       setShowAddForm(false);
+      setNotice(wasEdit ? `Updated customer "${savedName}".` : `Added customer "${savedName}".`);
       await loadCustomers();
     }
     setIsSaving(false);
+  }
+
+  async function handleConfirmDeleteCustomer() {
+    if (!customerToDelete || !workspaceId) return;
+    setIsDeletingCustomer(true);
+    setError("");
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setIsDeletingCustomer(false);
+      return;
+    }
+
+    try {
+      await deleteCustomerRecord(
+        client,
+        workspaceId,
+        customerToDelete.customer.id,
+        customerToDelete.orderCount > 0 ? deleteOrderMode : "UNLINK_ORDERS"
+      );
+      if (selectedCustomerId === customerToDelete.customer.id) {
+        setSelectedCustomerId(null);
+      }
+      setNotice(
+        `Customer "${customerToDelete.customer.full_name}" removed${
+          customerToDelete.orderCount > 0 && deleteOrderMode === "DELETE_ORDERS"
+            ? " along with their orders (stock restored)"
+            : ""
+        }.`
+      );
+      setCustomerToDelete(null);
+      await loadCustomers();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to delete customer.");
+    } finally {
+      setIsDeletingCustomer(false);
+    }
   }
 
   // Aggregate lifetime stats per customer
@@ -244,7 +313,6 @@ export default function CustomersPage() {
       );
       const lastOrderDate = custOrders[0]?.sale_date.slice(0, 10) || "";
 
-      // Item aggregation across orders
       const itemCounts = new Map<string, { name: string; sku: string; category: string; qty: number; spentKobo: number }>();
       for (const o of custOrders) {
         for (const l of o.sales_order_items || []) {
@@ -354,13 +422,30 @@ export default function CustomersPage() {
         <button
           className="primary-button"
           type="button"
-          onClick={() => (showAddForm ? setShowAddForm(false) : openNewCustomerForm())}
+          onClick={openNewCustomerForm}
         >
-          {showAddForm ? <X size={16} /> : <Plus size={16} />}
-          {showAddForm ? "Close" : "Add customer"}
+          <Plus size={16} /> Add customer
         </button>
       }
     >
+      {notice && (
+        <div style={{ background: "#edf7f4", border: "1px solid #b7eee5", padding: "12px 18px", borderRadius: 8, marginBottom: 18, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--teal-dark)" }}>
+            <CheckCircle2 size={18} />
+            <strong>{notice}</strong>
+          </div>
+          <button type="button" onClick={() => setNotice("")} style={{ background: "none", border: 0, color: "var(--muted)" }}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      {error && !showAddForm && !customerToDelete && (
+        <p className="login-error" style={{ marginBottom: 16 }} role="alert">
+          {error}
+        </p>
+      )}
+
       {/* KPI Strip */}
       <section className="metric-grid">
         <article className="metric-card">
@@ -381,7 +466,7 @@ export default function CustomersPage() {
           </div>
           <strong>{kpiSummary.repeatBuyers}</strong>
           <div className="metric-note">
-            <span>Customers with 2+ purchases</span>
+            <span>Customers with 2+ separate orders</span>
           </div>
         </article>
 
@@ -415,93 +500,6 @@ export default function CustomersPage() {
           </div>
         </article>
       </section>
-
-      {/* Add / Edit Customer Form */}
-      {showAddForm && (
-        <section className="panel" style={{ border: "2px solid var(--teal)", marginBottom: 24 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, borderBottom: "1px solid var(--line)", paddingBottom: 12 }}>
-            <div>
-              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>
-                {editingCustomerId ? "Edit Customer Profile" : "Add New Customer"}
-              </h3>
-              <p style={{ color: "var(--muted)", fontSize: 12 }}>Store contacts to link against sales orders, repeat purchases, and receipts</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowAddForm(false)}
-              style={{ background: "none", border: 0, color: "var(--muted)" }}
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          <form onSubmit={handleSubmit}>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14 }}>
-              <div className="form-group">
-                <label>Customer full name *</label>
-                <input
-                  placeholder="e.g. Adebayo Ogunlesi"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  required
-                  autoFocus
-                />
-              </div>
-
-              <div className="form-group">
-                <label>WhatsApp / Phone number</label>
-                <input
-                  placeholder="e.g. 0802 000 0000"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Instagram / Handle / Email</label>
-                <input
-                  placeholder="e.g. @amara_luxe"
-                  value={handleOrEmail}
-                  onChange={(e) => setHandleOrEmail(e.target.value)}
-                />
-              </div>
-
-              <div className="form-group" style={{ gridColumn: "span 3" }}>
-                <label>Notes <small>(optional)</small></label>
-                <input
-                  placeholder="e.g. VIP buyer, prefers gold chronographs, delivery Victoria Island"
-                  value={formNotes}
-                  onChange={(e) => setFormNotes(e.target.value)}
-                />
-              </div>
-            </div>
-
-            {error && (
-              <p className="login-error" style={{ marginTop: 12 }} role="alert">
-                {error}
-              </p>
-            )}
-
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16 }}>
-              <button
-                type="button"
-                className="outline-button"
-                onClick={() => setShowAddForm(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="primary-button"
-                disabled={isSaving}
-              >
-                {isSaving ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}
-                {isSaving ? "Saving…" : editingCustomerId ? "Update customer" : "Save customer"}
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
 
       {/* Directory Table */}
       <section className="panel" style={{ padding: 0 }}>
@@ -583,11 +581,15 @@ export default function CustomersPage() {
                     onClick={() => setSelectedCustomerId(c.id)}
                   >
                     <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                         <strong style={{ fontSize: 14 }}>{c.full_name}</strong>
                         {orderCount >= 2 && (
-                          <span className="stock-badge healthy" style={{ padding: "2px 6px", fontSize: 10.5 }}>
-                            ★ Repeat
+                          <span
+                            className="stock-badge healthy"
+                            style={{ padding: "2px 7px", fontSize: 10.5 }}
+                            title={`${orderCount} separate sales orders linked to this buyer. Click row to inspect or edit/drop orders.`}
+                          >
+                            ★ Repeat ({orderCount})
                           </span>
                         )}
                       </div>
@@ -631,18 +633,30 @@ export default function CustomersPage() {
                           className="outline-button"
                           style={{ padding: "5px 10px", fontSize: 12 }}
                           onClick={() => setSelectedCustomerId(c.id)}
-                          title="View purchase history"
+                          title="View & edit purchase history"
                         >
                           <Eye size={13} /> History
                         </button>
                         <button
                           type="button"
                           className="outline-button"
-                          style={{ padding: "5px 8px" }}
+                          style={{ padding: "5px 8px", color: "var(--teal)" }}
                           onClick={() => openEditCustomerForm(c)}
-                          title="Edit customer"
+                          title="Edit customer details"
                         >
                           <Edit3 size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="outline-button"
+                          style={{ padding: "5px 8px", color: "var(--danger)", borderColor: "#fecaca" }}
+                          onClick={() => {
+                            setDeleteOrderMode("UNLINK_ORDERS");
+                            setCustomerToDelete({ customer: c, orderCount });
+                          }}
+                          title="Delete / drop customer"
+                        >
+                          <Trash2 size={13} />
                         </button>
                       </div>
                     </td>
@@ -654,18 +668,270 @@ export default function CustomersPage() {
         )}
       </section>
 
+      {/* ── MODAL: ADD / EDIT CUSTOMER ── */}
+      {showAddForm && (
+        <div className="modal-overlay" onClick={() => setShowAddForm(false)}>
+          <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540 }}>
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">Customer CRM</span>
+                <h3>{editingCustomerId ? "Edit Customer Profile" : "Add New Customer"}</h3>
+                <p>Update contact details or open their orders to edit items, dates, and quantities.</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setShowAddForm(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div className="form-group">
+                  <label>Customer full name *</label>
+                  <input
+                    placeholder="e.g. Adebayo Ogunlesi"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                  <div className="form-group">
+                    <label>WhatsApp / Phone number</label>
+                    <input
+                      placeholder="e.g. 0802 000 0000"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label>Instagram / Handle / Email</label>
+                    <input
+                      placeholder="e.g. @amara_luxe"
+                      value={handleOrEmail}
+                      onChange={(e) => setHandleOrEmail(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label>Notes <small>(optional)</small></label>
+                  <input
+                    placeholder="e.g. VIP buyer, prefers gold chronographs, delivery Victoria Island"
+                    value={formNotes}
+                    onChange={(e) => setFormNotes(e.target.value)}
+                  />
+                </div>
+
+                {editingCustomerId && (
+                  <div
+                    style={{
+                      background: "#f7f5ef",
+                      border: "1px solid var(--line)",
+                      borderRadius: 8,
+                      padding: "10px 14px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 10,
+                    }}
+                  >
+                    <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                      Need to edit or drop what this customer bought?
+                    </span>
+                    <button
+                      type="button"
+                      className="outline-button"
+                      style={{ padding: "5px 10px", fontSize: 12, background: "#fff" }}
+                      onClick={() => {
+                        const cid = editingCustomerId;
+                        setShowAddForm(false);
+                        setSelectedCustomerId(cid);
+                      }}
+                    >
+                      Manage their orders →
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {error && (
+                <p className="login-error" style={{ marginTop: 12 }} role="alert">
+                  {error}
+                </p>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 20, paddingTop: 14, borderTop: "1px solid var(--line)" }}>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => setShowAddForm(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={isSaving}
+                >
+                  {isSaving ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}
+                  {isSaving ? "Saving…" : editingCustomerId ? "Update customer" : "Save customer"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: DELETE / DROP CUSTOMER ── */}
+      {customerToDelete && (
+        <div className="modal-overlay" onClick={() => !isDeletingCustomer && setCustomerToDelete(null)}>
+          <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+            <div style={{ display: "flex", gap: 14, alignItems: "flex-start", marginBottom: 14 }}>
+              <div
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 10,
+                  background: "var(--danger-light)",
+                  color: "var(--danger)",
+                  display: "grid",
+                  placeItems: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <AlertTriangle size={20} />
+              </div>
+              <div>
+                <h3 style={{ fontFamily: "Georgia, serif", fontSize: 19, margin: 0 }}>Delete Customer</h3>
+                <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
+                  Remove <strong>{customerToDelete.customer.full_name}</strong> from your customer directory?
+                </p>
+              </div>
+            </div>
+
+            {customerToDelete.orderCount > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
+                <p style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ink)" }}>
+                  This customer has {customerToDelete.orderCount} linked sales order(s). What should happen to them?
+                </p>
+
+                <label
+                  style={{
+                    display: "flex",
+                    gap: 10,
+                    alignItems: "flex-start",
+                    background: deleteOrderMode === "UNLINK_ORDERS" ? "#edf7f4" : "#f7f5ef",
+                    border: `1px solid ${deleteOrderMode === "UNLINK_ORDERS" ? "var(--teal)" : "var(--line)"}`,
+                    borderRadius: 8,
+                    padding: "10px 12px",
+                    fontSize: 12.5,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="radio"
+                    name="deleteOrderMode"
+                    checked={deleteOrderMode === "UNLINK_ORDERS"}
+                    onChange={() => setDeleteOrderMode("UNLINK_ORDERS")}
+                    style={{ width: "auto", marginTop: 2 }}
+                  />
+                  <div>
+                    <strong>Keep sales orders as &quot;Walk-in Customer&quot;</strong>
+                    <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5 }}>
+                      Preserves your revenue, stock, and cashbook history cleanly.
+                    </span>
+                  </div>
+                </label>
+
+                <label
+                  style={{
+                    display: "flex",
+                    gap: 10,
+                    alignItems: "flex-start",
+                    background: deleteOrderMode === "DELETE_ORDERS" ? "#fef2f2" : "#f7f5ef",
+                    border: `1px solid ${deleteOrderMode === "DELETE_ORDERS" ? "var(--danger)" : "var(--line)"}`,
+                    borderRadius: 8,
+                    padding: "10px 12px",
+                    fontSize: 12.5,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="radio"
+                    name="deleteOrderMode"
+                    checked={deleteOrderMode === "DELETE_ORDERS"}
+                    onChange={() => setDeleteOrderMode("DELETE_ORDERS")}
+                    style={{ width: "auto", marginTop: 2 }}
+                  />
+                  <div>
+                    <strong style={{ color: "var(--danger)" }}>Drop all their orders &amp; restore stock</strong>
+                    <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5 }}>
+                      Removes their orders, returns items to inventory, and removes linked cashbook collections.
+                    </span>
+                  </div>
+                </label>
+              </div>
+            )}
+
+            {error && (
+              <p className="login-error" style={{ marginBottom: 12 }} role="alert">
+                {error}
+              </p>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button
+                type="button"
+                className="outline-button"
+                onClick={() => setCustomerToDelete(null)}
+                disabled={isDeletingCustomer}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteCustomer}
+                disabled={isDeletingCustomer}
+                style={{
+                  background: "var(--danger)",
+                  color: "#fff",
+                  border: 0,
+                  borderRadius: 6,
+                  padding: "9px 16px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                {isDeletingCustomer ? <LoaderCircle size={14} className="spin" /> : <Trash2 size={14} />}
+                {isDeletingCustomer ? "Deleting…" : "Delete customer"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── MODAL: CUSTOMER PURCHASE HISTORY & ITEMIZED CRM DETAIL ── */}
       {selectedEntry && (
         <div className="modal-overlay" onClick={() => setSelectedCustomerId(null)}>
           <div
             className="modal-dialog"
             onClick={(e) => e.stopPropagation()}
-            style={{ width: "min(820px, 100%)", maxHeight: "90vh", overflowY: "auto" }}
+            style={{ width: "min(840px, 100%)", maxHeight: "90vh", overflowY: "auto" }}
           >
             <div className="modal-header">
               <div>
                 <span className="eyebrow">Customer Purchase Profile</span>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <h3>{selectedEntry.customer.full_name}</h3>
                   {selectedEntry.orderCount >= 2 && (
                     <span className="stock-badge healthy">★ Repeat Buyer ({selectedEntry.orderCount} orders)</span>
@@ -720,6 +986,17 @@ export default function CustomersPage() {
                 }}
               >
                 <Edit3 size={14} /> Edit details
+              </button>
+              <button
+                type="button"
+                className="outline-button"
+                style={{ padding: "8px 12px", fontSize: 12.5, color: "var(--danger)", borderColor: "#fecaca" }}
+                onClick={() => {
+                  setDeleteOrderMode("UNLINK_ORDERS");
+                  setCustomerToDelete({ customer: selectedEntry.customer, orderCount: selectedEntry.orderCount });
+                }}
+              >
+                <Trash2 size={14} /> Delete customer
               </button>
             </div>
 
@@ -776,7 +1053,7 @@ export default function CustomersPage() {
               </div>
             )}
 
-            {/* Order-by-Order History */}
+            {/* Order-by-Order History with Edit & Drop Actions */}
             <div>
               <h4 style={{ fontFamily: "Georgia, serif", fontSize: 15, marginBottom: 10 }}>
                 Order-by-Order History ({selectedEntry.orders.length})
@@ -831,13 +1108,17 @@ export default function CustomersPage() {
                         <div style={{ background: "#faf8f3", borderRadius: 6, padding: "8px 12px", fontSize: 12.5, marginBottom: 10 }}>
                           {(ord.sales_order_items || []).map((l) => {
                             const cat = unwrap(l.catalog_items);
+                            const lineNet = Math.max(
+                              0,
+                              Number(l.quantity) * Number(l.unit_list_price || 0) - Number(l.unit_discount || 0)
+                            );
                             return (
                               <div key={l.id} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0" }}>
                                 <span>
                                   <strong>{l.quantity}×</strong> {cat?.name || "Item"}{" "}
                                   <span style={{ color: "var(--muted)", fontSize: 11 }}>({cat?.sku || "—"})</span>
                                 </span>
-                                <span>{formatMoneyKobo(l.unit_sold_price * l.quantity, currency)}</span>
+                                <span>{formatMoneyKobo(lineNet, currency)}</span>
                               </div>
                             );
                           })}
@@ -848,51 +1129,74 @@ export default function CustomersPage() {
                           )}
                         </div>
 
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                          <button
-                            type="button"
-                            className="outline-button"
-                            style={{ padding: "5px 10px", fontSize: 12, color: "#15803d", borderColor: "#bbf7d0" }}
-                            onClick={() => openWhatsAppWithText(txt, selectedEntry.customer.phone)}
-                          >
-                            <MessageCircle size={13} /> WhatsApp Receipt
-                          </button>
-                          {ordBal > 0 && (
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button
+                              type="button"
+                              className="outline-button"
+                              style={{ padding: "5px 10px", fontSize: 12, color: "var(--teal)" }}
+                              onClick={() => setOrderToEdit(ord)}
+                              title="Edit order customer, date, products, or quantity"
+                            >
+                              <Edit3 size={13} /> Edit order
+                            </button>
                             <button
                               type="button"
                               className="outline-button"
                               style={{ padding: "5px 10px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
-                              onClick={() =>
-                                openWhatsAppWithText(
-                                  buildWhatsAppDebtReminderText(receipt),
-                                  selectedEntry.customer.phone
-                                )
-                              }
+                              onClick={() => setOrderToDelete(ord)}
+                              title="Drop this order and restore stock"
                             >
-                              <ReceiptText size={13} /> Debt Reminder
+                              <Trash2 size={13} /> Drop
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="outline-button"
-                            style={{ padding: "5px 10px", fontSize: 12 }}
-                            onClick={() => {
-                              navigator.clipboard.writeText(txt);
-                              setCopiedOrderCode(ord.order_code);
-                              setTimeout(() => setCopiedOrderCode(null), 2000);
-                            }}
-                          >
-                            {copiedOrderCode === ord.order_code ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedOrderCode === ord.order_code ? "Copied" : "Copy"}
-                          </button>
-                          <button
-                            type="button"
-                            className="outline-button"
-                            style={{ padding: "5px 10px", fontSize: 12 }}
-                            onClick={() => downloadReceiptPdf(receipt)}
-                          >
-                            <ArrowDownToLine size={13} /> PDF
-                          </button>
+                          </div>
+
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="outline-button"
+                              style={{ padding: "5px 10px", fontSize: 12, color: "#15803d", borderColor: "#bbf7d0" }}
+                              onClick={() => openWhatsAppWithText(txt, selectedEntry.customer.phone)}
+                            >
+                              <MessageCircle size={13} /> WhatsApp Receipt
+                            </button>
+                            {ordBal > 0 && (
+                              <button
+                                type="button"
+                                className="outline-button"
+                                style={{ padding: "5px 10px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
+                                onClick={() =>
+                                  openWhatsAppWithText(
+                                    buildWhatsAppDebtReminderText(receipt),
+                                    selectedEntry.customer.phone
+                                  )
+                                }
+                              >
+                                <ReceiptText size={13} /> Debt Reminder
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="outline-button"
+                              style={{ padding: "5px 10px", fontSize: 12 }}
+                              onClick={() => {
+                                navigator.clipboard.writeText(txt);
+                                setCopiedOrderCode(ord.order_code);
+                                setTimeout(() => setCopiedOrderCode(null), 2000);
+                              }}
+                            >
+                              {copiedOrderCode === ord.order_code ? <Check size={13} /> : <Copy size={13} />}
+                              {copiedOrderCode === ord.order_code ? "Copied" : "Copy"}
+                            </button>
+                            <button
+                              type="button"
+                              className="outline-button"
+                              style={{ padding: "5px 10px", fontSize: 12 }}
+                              onClick={() => downloadReceiptPdf(receipt)}
+                            >
+                              <ArrowDownToLine size={13} /> PDF
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -902,6 +1206,38 @@ export default function CustomersPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── MODAL: EDIT ORDER FROM CUSTOMER HISTORY ── */}
+      {orderToEdit && workspaceId && (
+        <EditOrderModal
+          order={orderToEdit}
+          products={products}
+          customers={customers}
+          workspaceId={workspaceId}
+          currency={currency}
+          onClose={() => setOrderToEdit(null)}
+          onSaved={(msg) => {
+            setOrderToEdit(null);
+            setNotice(msg);
+            void loadCustomers();
+          }}
+        />
+      )}
+
+      {/* ── MODAL: DROP / DELETE ORDER FROM CUSTOMER HISTORY ── */}
+      {orderToDelete && workspaceId && (
+        <DeleteOrderModal
+          order={orderToDelete}
+          workspaceId={workspaceId}
+          currency={currency}
+          onClose={() => setOrderToDelete(null)}
+          onDeleted={(msg) => {
+            setOrderToDelete(null);
+            setNotice(msg);
+            void loadCustomers();
+          }}
+        />
       )}
     </AppShell>
   );
