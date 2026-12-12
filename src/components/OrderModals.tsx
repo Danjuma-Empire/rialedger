@@ -457,9 +457,9 @@ export function DeleteOrderModal({
             <AlertTriangle size={20} />
           </div>
           <div>
-            <h3 style={{ fontFamily: "Georgia, serif", fontSize: 19, margin: 0 }}>Drop Sales Order</h3>
+            <h3 style={{ fontFamily: "Georgia, serif", fontSize: 19, margin: 0 }}>Delete Recorded Sale</h3>
             <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
-              Remove <strong>{order.order_code}</strong> ({currency} {(order.net_total / 100).toLocaleString("en-NG")}) from sales history and clean its linked cashbook entry?
+              Permanently delete <strong>{order.order_code}</strong> ({currency} {(order.net_total / 100).toLocaleString("en-NG")}) from sales history and remove its linked cashbook entry?
             </p>
           </div>
         </div>
@@ -515,7 +515,7 @@ export function DeleteOrderModal({
             }}
           >
             {isDeleting ? <LoaderCircle size={14} className="spin" /> : <Trash2 size={14} />}
-            {isDeleting ? "Dropping…" : "Drop order"}
+            {isDeleting ? "Deleting…" : "Delete sale"}
           </button>
         </div>
       </div>

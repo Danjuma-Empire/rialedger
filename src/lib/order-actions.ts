@@ -82,7 +82,12 @@ export async function deleteSalesOrder(
       .ilike("category", `%(${order.order_code})%`);
   }
 
-  // 3. Delete the sales order (sales_order_items cascades on delete)
+  // 3. Explicitly remove sales_order_items first, then delete the sales order
+  await client
+    .from("sales_order_items")
+    .delete()
+    .eq("order_id", order.id);
+
   const { error } = await client
     .from("sales_orders")
     .delete()

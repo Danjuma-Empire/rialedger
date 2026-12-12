@@ -1145,9 +1145,9 @@ export default function CustomersPage() {
                               className="outline-button"
                               style={{ padding: "5px 10px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
                               onClick={() => setOrderToDelete(ord)}
-                              title="Drop this order and restore stock"
+                              title="Delete this order and restore stock"
                             >
-                              <Trash2 size={13} /> Drop
+                              <Trash2 size={13} /> Delete
                             </button>
                           </div>
 

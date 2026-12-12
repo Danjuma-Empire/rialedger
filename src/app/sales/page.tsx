@@ -1905,20 +1905,20 @@ export default function SalesPage() {
                               <button
                                 type="button"
                                 className="outline-button"
-                                style={{ padding: "5px 8px", fontSize: 12, color: "var(--teal)" }}
+                                style={{ padding: "5px 9px", fontSize: 12, color: "var(--teal)" }}
                                 onClick={() => setOrderToEdit(order)}
                                 title="Edit order, customer, date, or items"
                               >
-                                <Edit3 size={13} />
+                                <Edit3 size={13} /> Edit
                               </button>
                               <button
                                 type="button"
                                 className="outline-button"
-                                style={{ padding: "5px 8px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
+                                style={{ padding: "5px 9px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
                                 onClick={() => setOrderToDelete(order)}
-                                title="Drop / delete order"
+                                title="Delete recorded sale"
                               >
-                                <Trash2 size={13} />
+                                <Trash2 size={13} /> Delete
                               </button>
                               {balanceDue > 0 && (
                                 <button
@@ -2069,6 +2069,15 @@ export default function SalesPage() {
                                 onClick={() => openCollectModal(order)}
                               >
                                 <Check size={14} /> Collect balance
+                              </button>
+                              <button
+                                type="button"
+                                className="outline-button"
+                                style={{ padding: "6px 9px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
+                                onClick={() => setOrderToDelete(order)}
+                                title="Delete recorded sale"
+                              >
+                                <Trash2 size={13} /> Delete
                               </button>
                             </div>
                           </td>
