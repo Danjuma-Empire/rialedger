@@ -3,19 +3,28 @@
 import {
   ArrowUpRight,
   BarChart3,
-  ChevronDown,
+  CalendarDays,
   CircleDollarSign,
+  CreditCard,
   FileDown,
+  Flame,
+  LineChart as LineChartIcon,
   Package,
   Plus,
   ReceiptText,
+  TrendingUp,
   WalletCards,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
+  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -27,18 +36,6 @@ import { AppShell } from "../../../../components/AppShell";
 import { getSupabaseBrowserClient } from "../../../../lib/supabase-browser";
 import { useWorkspace } from "../../../../lib/workspace-context";
 
-interface PnlRow {
-  gross_sales: number;
-  discounts: number;
-  net_revenue: number;
-  cogs: number;
-  gross_profit: number;
-  opex: number;
-  net_profit: number;
-  units_sold: number;
-  gross_margin_percent: number;
-}
-
 interface InventoryValRow {
   category: string;
   units: number;
@@ -46,12 +43,29 @@ interface InventoryValRow {
   estimated_margin_percent: number;
 }
 
-interface RecentOrder {
+interface OrderLineRaw {
+  item_id: string;
+  quantity: number;
+  unit_list_price: number;
+  unit_discount: number;
+  unit_cogs_snapshot: number;
+  catalog_items:
+    | { id: string; name: string; sku: string; category: string }
+    | { id: string; name: string; sku: string; category: string }[]
+    | null;
+}
+
+interface FullOrderRow {
   id: string;
   order_code: string;
   sale_date: string;
+  sales_channel: string;
+  gross_total: number;
+  discount_total: number;
   net_total: number;
+  amount_paid: number;
   payment_status: string;
+  sales_order_items: OrderLineRaw[];
 }
 
 interface CashbookEntry {
@@ -62,8 +76,64 @@ interface CashbookEntry {
   amount: number;
 }
 
+type PeriodFilter = "7D" | "30D" | "THIS_MONTH" | "90D" | "ALL";
+type ChartView = "monthly" | "weekly" | "daily" | "products" | "channels";
+type ChartStyle = "bar" | "line";
+
+function unwrap<T>(val: T | T[] | null | undefined): T | null {
+  if (!val) return null;
+  return Array.isArray(val) ? (val[0] ?? null) : val;
+}
+
 function formatNaira(kobo: number, currency = "NGN") {
   return `${currency} ${(kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: 0 })}`;
+}
+
+function formatCompactNaira(naira: number, currency = "NGN") {
+  if (Math.abs(naira) >= 1_000_000) return `${currency} ${(naira / 1_000_000).toFixed(1)}M`;
+  if (Math.abs(naira) >= 1_000) return `${currency} ${(naira / 1_000).toFixed(0)}k`;
+  return `${currency} ${naira.toLocaleString("en-NG")}`;
+}
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function shiftIsoDate(baseIso: string, deltaDays: number): string {
+  const [y, m, d] = baseIso.split("-").map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + deltaDays);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+function getMondayKey(dateIso: string): string {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const day = dt.getDay(); // 0=Sun..6=Sat
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  dt.setDate(dt.getDate() + diffToMon);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+function formatMonthLabel(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${names[(m || 1) - 1]} ${y}`;
+}
+
+function formatShortDate(iso: string): string {
+  const [, m, d] = iso.split("-").map(Number);
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${names[(m || 1) - 1]} ${d}`;
 }
 
 export default function WorkspaceOverviewContent() {
@@ -71,21 +141,26 @@ export default function WorkspaceOverviewContent() {
   const { workspace, workspaceId: contextWsId, currency, profile } = useWorkspace();
   const activeId = paramWsId || contextWsId;
 
-  const [pnl, setPnl] = useState<PnlRow | null>(null);
+  const [orders, setOrders] = useState<FullOrderRow[]>([]);
+  const [cashEntries, setCashEntries] = useState<CashbookEntry[]>([]);
   const [inventory, setInventory] = useState<InventoryValRow[]>([]);
-  const [recentOrders, setRecentOrders] = useState<RecentOrder[]>([]);
-  const [recentCash, setRecentCash] = useState<CashbookEntry[]>([]);
-  const [cashPosition, setCashPosition] = useState(0);
   const [inventoryTotal, setInventoryTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [greeting, setGreeting] = useState("Good day");
+  const [todayIso, setTodayIso] = useState("");
+
+  // Interactive Period & Chart Switcher
+  const [period, setPeriod] = useState<PeriodFilter>("ALL");
+  const [chartView, setChartView] = useState<ChartView>("monthly");
+  const [chartStyle, setChartStyle] = useState<ChartStyle>("bar");
 
   useEffect(() => {
     const h = new Date().getHours();
     if (h < 12) setGreeting("Good morning");
     else if (h < 17) setGreeting("Good afternoon");
     else setGreeting("Good evening");
+    setTodayIso(getLocalTodayIso());
   }, []);
 
   const loadData = useCallback(async () => {
@@ -94,6 +169,7 @@ export default function WorkspaceOverviewContent() {
       return;
     }
     setLoading(true);
+    setError("");
     const client = getSupabaseBrowserClient();
     if (!client) {
       setError("Supabase not configured.");
@@ -101,41 +177,40 @@ export default function WorkspaceOverviewContent() {
       return;
     }
 
-    const d = new Date();
-    d.setDate(d.getDate() - 30);
-    const from = d.toISOString().slice(0, 10);
-    const to = new Date().toISOString().slice(0, 10);
+    const [{ data: invData }, { data: ordersData, error: ordErr }, { data: cashData, error: cashErr }] =
+      await Promise.all([
+        client.rpc("get_workspace_inventory_valuation", { target_workspace: activeId }),
+        client
+          .from("sales_orders")
+          .select(`
+            id, order_code, sale_date, sales_channel,
+            gross_total, discount_total, net_total, amount_paid, payment_status,
+            sales_order_items (
+              item_id, quantity, unit_list_price, unit_discount, unit_cogs_snapshot,
+              catalog_items ( id, name, sku, category )
+            )
+          `)
+          .eq("workspace_id", activeId)
+          .eq("is_voided", false)
+          .order("sale_date", { ascending: true }),
+        client
+          .from("cashbook_entries")
+          .select("id, entry_date, entry_type, category, amount")
+          .eq("workspace_id", activeId)
+          .eq("is_voided", false)
+          .order("entry_date", { ascending: false }),
+      ]);
 
-    const [
-      { data: pnlData },
-      { data: invData },
-      { data: ordersData },
-      { data: cashData },
-      { data: cashSumData },
-    ] = await Promise.all([
-      client.rpc("get_workspace_pnl", { target_workspace: activeId, period_start: from, period_end: to }),
-      client.rpc("get_workspace_inventory_valuation", { target_workspace: activeId }),
-      client.from("sales_orders").select("id, order_code, sale_date, net_total, payment_status").eq("workspace_id", activeId).eq("is_voided", false).order("sale_date", { ascending: false }).limit(5),
-      client.from("cashbook_entries").select("id, entry_date, entry_type, category, amount").eq("workspace_id", activeId).eq("is_voided", false).order("entry_date", { ascending: false }).limit(5),
-      client.from("cashbook_entries").select("amount, entry_type").eq("workspace_id", activeId).eq("is_voided", false),
-    ]);
+    if (ordErr) setError(ordErr.message);
+    if (cashErr) setError(cashErr.message);
 
-    if (pnlData && pnlData.length > 0) setPnl(pnlData[0] as PnlRow);
     if (invData) {
       setInventory(invData as InventoryValRow[]);
-      const total = (invData as InventoryValRow[]).reduce((s, r) => s + r.inventory_value, 0);
+      const total = (invData as InventoryValRow[]).reduce((s, r) => s + Number(r.inventory_value || 0), 0);
       setInventoryTotal(total);
     }
-    if (ordersData) setRecentOrders(ordersData as RecentOrder[]);
-    if (cashData) setRecentCash(cashData as CashbookEntry[]);
-    if (cashSumData) {
-      const pos = (cashSumData as { amount: number; entry_type: string }[]).reduce((sum, e) => {
-        if (e.entry_type === "CAPITAL_IN" || e.entry_type === "OTHER_INCOME") return sum + e.amount;
-        if (e.entry_type === "OPEX" || e.entry_type === "OWNER_DRAWING") return sum - e.amount;
-        return sum;
-      }, 0);
-      setCashPosition(pos);
-    }
+    if (ordersData) setOrders(ordersData as unknown as FullOrderRow[]);
+    if (cashData) setCashEntries(cashData as CashbookEntry[]);
 
     setLoading(false);
   }, [activeId]);
@@ -144,7 +219,304 @@ export default function WorkspaceOverviewContent() {
     void loadData();
   }, [loadData]);
 
+  // Period Date Bounds
+  const periodStart = useMemo(() => {
+    if (!todayIso || period === "ALL") return "";
+    if (period === "7D") return shiftIsoDate(todayIso, -7);
+    if (period === "30D") return shiftIsoDate(todayIso, -30);
+    if (period === "90D") return shiftIsoDate(todayIso, -90);
+    if (period === "THIS_MONTH") return `${todayIso.slice(0, 7)}-01`;
+    return "";
+  }, [period, todayIso]);
+
+  // Filtered Orders & Cashbook for Selected Period
+  const periodOrders = useMemo(() => {
+    if (!periodStart) return orders;
+    return orders.filter((o) => o.sale_date.slice(0, 10) >= periodStart);
+  }, [orders, periodStart]);
+
+  const periodOpexEntries = useMemo(() => {
+    return cashEntries.filter((e) => {
+      if (e.entry_type !== "OPEX") return false;
+      if (periodStart && e.entry_date.slice(0, 10) < periodStart) return false;
+      return true;
+    });
+  }, [cashEntries, periodStart]);
+
+  // Real-time Cash Position & Receivables (Always overall cashbook & debt truth)
+  const cashPosition = useMemo(() => {
+    return cashEntries.reduce((sum, e) => {
+      if (e.entry_type === "CAPITAL_IN" || e.entry_type === "OTHER_INCOME") return sum + Number(e.amount || 0);
+      if (e.entry_type === "OPEX" || e.entry_type === "OWNER_DRAWING") return sum - Number(e.amount || 0);
+      return sum;
+    }, 0);
+  }, [cashEntries]);
+
+  const totalReceivables = useMemo(() => {
+    return orders.reduce((sum, o) => {
+      if (o.payment_status === "PAID") return sum;
+      return sum + Math.max(0, Number(o.net_total || 0) - Number(o.amount_paid || 0));
+    }, 0);
+  }, [orders]);
+
+  // Exact Period P&L Metrics (100% consistent with get_workspace_pnl & Inventory/Velocity)
+  const pnl = useMemo(() => {
+    let grossSales = 0;
+    let discounts = 0;
+    let netRevenue = 0;
+    let cogs = 0;
+    let unitsSold = 0;
+
+    for (const o of periodOrders) {
+      grossSales += Number(o.gross_total || 0);
+      discounts += Number(o.discount_total || 0);
+      netRevenue += Number(o.net_total || 0);
+      for (const l of o.sales_order_items || []) {
+        const qty = Number(l.quantity || 0);
+        unitsSold += qty;
+        cogs += qty * Number(l.unit_cogs_snapshot || 0);
+      }
+    }
+
+    const opex = periodOpexEntries.reduce((s, e) => s + Number(e.amount || 0), 0);
+    const grossProfit = netRevenue - cogs;
+    const netProfit = grossProfit - opex;
+    const grossMarginPercent = netRevenue > 0 ? (grossProfit / netRevenue) * 100 : 0;
+    const netMarginPercent = netRevenue > 0 ? (netProfit / netRevenue) * 100 : 0;
+    const avgOrderValue = periodOrders.length > 0 ? Math.round(netRevenue / periodOrders.length) : 0;
+
+    return {
+      orderCount: periodOrders.length,
+      grossSales,
+      discounts,
+      netRevenue,
+      cogs,
+      grossProfit,
+      opex,
+      netProfit,
+      unitsSold,
+      grossMarginPercent,
+      netMarginPercent,
+      avgOrderValue,
+    };
+  }, [periodOrders, periodOpexEntries]);
+
+  // ── Multi-Chart Data Builders (All in Naira for Recharts) ─────────────────
+  const monthlyChartData = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; label: string; revenue: number; grossProfit: number; expenses: number; netProfit: number; units: number }
+    >();
+
+    for (const o of periodOrders) {
+      const ym = o.sale_date.slice(0, 7);
+      const row = map.get(ym) || {
+        key: ym,
+        label: formatMonthLabel(ym),
+        revenue: 0,
+        grossProfit: 0,
+        expenses: 0,
+        netProfit: 0,
+        units: 0,
+      };
+      const rev = Number(o.net_total || 0) / 100;
+      const cogs = (o.sales_order_items || []).reduce(
+        (s, l) => s + (Number(l.quantity || 0) * Number(l.unit_cogs_snapshot || 0)) / 100,
+        0
+      );
+      const units = (o.sales_order_items || []).reduce((s, l) => s + Number(l.quantity || 0), 0);
+      row.revenue += rev;
+      row.grossProfit += rev - cogs;
+      row.units += units;
+      map.set(ym, row);
+    }
+
+    for (const e of periodOpexEntries) {
+      const ym = e.entry_date.slice(0, 7);
+      const row = map.get(ym) || {
+        key: ym,
+        label: formatMonthLabel(ym),
+        revenue: 0,
+        grossProfit: 0,
+        expenses: 0,
+        netProfit: 0,
+        units: 0,
+      };
+      row.expenses += Number(e.amount || 0) / 100;
+      map.set(ym, row);
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((r) => ({
+        ...r,
+        revenue: Math.round(r.revenue),
+        grossProfit: Math.round(r.grossProfit),
+        expenses: Math.round(r.expenses),
+        netProfit: Math.round(r.grossProfit - r.expenses),
+      }));
+  }, [periodOrders, periodOpexEntries]);
+
+  const weeklyChartData = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; label: string; revenue: number; grossProfit: number; expenses: number; netProfit: number; units: number }
+    >();
+
+    for (const o of periodOrders) {
+      const weekKey = getMondayKey(o.sale_date.slice(0, 10));
+      const row = map.get(weekKey) || {
+        key: weekKey,
+        label: `Wk ${formatShortDate(weekKey)}`,
+        revenue: 0,
+        grossProfit: 0,
+        expenses: 0,
+        netProfit: 0,
+        units: 0,
+      };
+      const rev = Number(o.net_total || 0) / 100;
+      const cogs = (o.sales_order_items || []).reduce(
+        (s, l) => s + (Number(l.quantity || 0) * Number(l.unit_cogs_snapshot || 0)) / 100,
+        0
+      );
+      const units = (o.sales_order_items || []).reduce((s, l) => s + Number(l.quantity || 0), 0);
+      row.revenue += rev;
+      row.grossProfit += rev - cogs;
+      row.units += units;
+      map.set(weekKey, row);
+    }
+
+    for (const e of periodOpexEntries) {
+      const weekKey = getMondayKey(e.entry_date.slice(0, 10));
+      const row = map.get(weekKey) || {
+        key: weekKey,
+        label: `Wk ${formatShortDate(weekKey)}`,
+        revenue: 0,
+        grossProfit: 0,
+        expenses: 0,
+        netProfit: 0,
+        units: 0,
+      };
+      row.expenses += Number(e.amount || 0) / 100;
+      map.set(weekKey, row);
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((r) => ({
+        ...r,
+        revenue: Math.round(r.revenue),
+        grossProfit: Math.round(r.grossProfit),
+        expenses: Math.round(r.expenses),
+        netProfit: Math.round(r.grossProfit - r.expenses),
+      }));
+  }, [periodOrders, periodOpexEntries]);
+
+  const dailyChartData = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; revenue: number; grossProfit: number; units: number }>();
+
+    for (const o of periodOrders) {
+      const day = o.sale_date.slice(0, 10);
+      const row = map.get(day) || {
+        key: day,
+        label: formatShortDate(day),
+        revenue: 0,
+        grossProfit: 0,
+        units: 0,
+      };
+      const rev = Number(o.net_total || 0) / 100;
+      const cogs = (o.sales_order_items || []).reduce(
+        (s, l) => s + (Number(l.quantity || 0) * Number(l.unit_cogs_snapshot || 0)) / 100,
+        0
+      );
+      const units = (o.sales_order_items || []).reduce((s, l) => s + Number(l.quantity || 0), 0);
+      row.revenue += rev;
+      row.grossProfit += rev - cogs;
+      row.units += units;
+      map.set(day, row);
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((r) => ({
+        ...r,
+        revenue: Math.round(r.revenue),
+        grossProfit: Math.round(r.grossProfit),
+      }));
+  }, [periodOrders]);
+
+  const topProductsChartData = useMemo(() => {
+    const map = new Map<string, { label: string; revenue: number; profit: number; units: number }>();
+    for (const o of periodOrders) {
+      for (const l of o.sales_order_items || []) {
+        const cat = unwrap(l.catalog_items);
+        const name = cat?.name || "Item";
+        const row = map.get(l.item_id) || {
+          label: name.length > 18 ? `${name.slice(0, 16)}…` : name,
+          revenue: 0,
+          profit: 0,
+          units: 0,
+        };
+        const qty = Number(l.quantity || 0);
+        const rev = Math.max(0, qty * Number(l.unit_list_price || 0) - Number(l.unit_discount || 0)) / 100;
+        const cogs = (qty * Number(l.unit_cogs_snapshot || 0)) / 100;
+        row.revenue += rev;
+        row.profit += rev - cogs;
+        row.units += qty;
+        map.set(l.item_id, row);
+      }
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 8)
+      .map((r) => ({
+        ...r,
+        revenue: Math.round(r.revenue),
+        profit: Math.round(r.profit),
+      }));
+  }, [periodOrders]);
+
+  const channelChartData = useMemo(() => {
+    const map = new Map<string, { label: string; revenue: number; grossProfit: number; orders: number }>();
+    for (const o of periodOrders) {
+      const ch = (o.sales_channel || "OTHER").replace(/_/g, " ");
+      const row = map.get(ch) || { label: ch, revenue: 0, grossProfit: 0, orders: 0 };
+      const rev = Number(o.net_total || 0) / 100;
+      const cogs = (o.sales_order_items || []).reduce(
+        (s, l) => s + (Number(l.quantity || 0) * Number(l.unit_cogs_snapshot || 0)) / 100,
+        0
+      );
+      row.revenue += rev;
+      row.grossProfit += rev - cogs;
+      row.orders += 1;
+      map.set(ch, row);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.revenue - a.revenue)
+      .map((r) => ({
+        ...r,
+        revenue: Math.round(r.revenue),
+        grossProfit: Math.round(r.grossProfit),
+      }));
+  }, [periodOrders]);
+
+  const recentOrders = useMemo(() => [...orders].reverse().slice(0, 5), [orders]);
+  const recentCash = useMemo(() => cashEntries.slice(0, 5), [cashEntries]);
   const firstName = profile?.full_name?.split(" ")[0] || "there";
+
+  const periodLabel =
+    period === "ALL"
+      ? "All time"
+      : period === "7D"
+        ? "Last 7 days"
+        : period === "30D"
+          ? "Last 30 days"
+          : period === "90D"
+            ? "Last 90 days"
+            : "This month";
+
+  const activeTimeSeries =
+    chartView === "monthly" ? monthlyChartData : chartView === "weekly" ? weeklyChartData : dailyChartData;
 
   return (
     <AppShell
@@ -164,6 +536,53 @@ export default function WorkspaceOverviewContent() {
         </>
       }
     >
+      {/* Period Switcher Bar */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 12,
+          marginBottom: 18,
+          background: "var(--surface)",
+          border: "1px solid var(--line)",
+          borderRadius: 8,
+          padding: "10px 16px",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--muted)" }}>
+          <CalendarDays size={16} style={{ color: "var(--teal)" }} />
+          <span>Showing business performance for: <strong style={{ color: "var(--ink)" }}>{periodLabel}</strong></span>
+        </div>
+
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {[
+            { id: "ALL", label: "All Time" },
+            { id: "THIS_MONTH", label: "This Month" },
+            { id: "7D", label: "Last 7D" },
+            { id: "30D", label: "Last 30D" },
+            { id: "90D", label: "Last 90D" },
+          ].map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={period === p.id ? "primary-button" : "outline-button"}
+              style={{ padding: "6px 12px", fontSize: 12 }}
+              onClick={() => setPeriod(p.id as PeriodFilter)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && (
+        <p className="login-error" style={{ marginBottom: 16 }} role="alert">
+          {error}
+        </p>
+      )}
+
       {/* KPI Cards */}
       <section className="metric-grid" aria-label="Business KPIs">
         <article className="metric-card">
@@ -195,119 +614,272 @@ export default function WorkspaceOverviewContent() {
             <span>True net profit</span>
             <span className="metric-icon blue"><BarChart3 size={17} /></span>
           </div>
-          <strong style={{ color: (pnl?.net_profit || 0) < 0 ? "var(--danger)" : "inherit" }}>
-            {formatNaira(pnl?.net_profit || 0, currency)}
+          <strong style={{ color: pnl.netProfit < 0 ? "var(--danger)" : "inherit" }}>
+            {formatNaira(pnl.netProfit, currency)}
           </strong>
           <div className="metric-note">
             <ArrowUpRight size={14} />
-            <span>{pnl?.units_sold ? `${pnl.units_sold} units sold` : "Last 30 days"}</span>
+            <span>
+              {pnl.unitsSold} units sold · {pnl.orderCount} orders ({periodLabel})
+            </span>
           </div>
         </article>
 
         <article className="metric-card">
           <div className="metric-heading">
-            <span>Discount leakage</span>
-            <span className="metric-icon rose"><ReceiptText size={17} /></span>
+            <span>{totalReceivables > 0 ? "Customer debts" : "Discount leakage"}</span>
+            <span className="metric-icon rose">
+              {totalReceivables > 0 ? <CreditCard size={17} /> : <ReceiptText size={17} />}
+            </span>
           </div>
-          <strong>{formatNaira(pnl?.discounts || 0, currency)}</strong>
+          <strong style={{ color: totalReceivables > 0 ? "var(--danger)" : "inherit" }}>
+            {formatNaira(totalReceivables > 0 ? totalReceivables : pnl.discounts, currency)}
+          </strong>
           <div className="metric-note">
-            <ArrowUpRight size={14} />
-            <span>Recorded separately from revenue</span>
+            {totalReceivables > 0 ? (
+              <Link href="/sales?tab=debts" style={{ color: "var(--danger)", fontWeight: 600, textDecoration: "none" }}>
+                Collect open receivables →
+              </Link>
+            ) : (
+              <>
+                <ArrowUpRight size={14} />
+                <span>Recorded separately from revenue</span>
+              </>
+            )}
           </div>
         </article>
       </section>
 
-      {/* Charts & Investor snapshot */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 20, marginBottom: 20 }}>
-        {/* Revenue Trend Chart */}
-        <article className="panel" style={{ padding: 22 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+      {/* Interactive Multi-Chart Suite & Investor Snapshot */}
+      <div style={{ display: "grid", gridTemplateColumns: "1.45fr 1fr", gap: 20, marginBottom: 20 }}>
+        {/* Chooseable Analytics Charts */}
+        <article className="panel" style={{ padding: 22, marginBottom: 0 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
             <div>
-              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Revenue & Profit Trend</h3>
-              <p style={{ color: "var(--muted)", fontSize: 12 }}>Sales orders across time ({currency})</p>
+              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>
+                {chartView === "monthly" && "Monthly Revenue, Expenses & Net Profit"}
+                {chartView === "weekly" && "Weekly Revenue & Profit Breakdown"}
+                {chartView === "daily" && "Daily Sales & Profit Trend"}
+                {chartView === "products" && "Top Products by Revenue & Profit"}
+                {chartView === "channels" && "Sales Performance by Channel"}
+              </h3>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>
+                Choose a chart below to inspect performance ({currency} · {periodLabel})
+              </p>
             </div>
+
+            {/* Chart Style Toggle for time series */}
+            {(chartView === "monthly" || chartView === "weekly" || chartView === "daily") && (
+              <div style={{ display: "flex", gap: 4, background: "#f2f0ea", padding: 3, borderRadius: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => setChartStyle("bar")}
+                  style={{
+                    border: 0,
+                    padding: "4px 9px",
+                    borderRadius: 4,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    background: chartStyle === "bar" ? "#fff" : "transparent",
+                    color: chartStyle === "bar" ? "var(--ink)" : "var(--muted)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                >
+                  <BarChart3 size={13} /> Bars
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartStyle("line")}
+                  style={{
+                    border: 0,
+                    padding: "4px 9px",
+                    borderRadius: 4,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    background: chartStyle === "line" ? "#fff" : "transparent",
+                    color: chartStyle === "line" ? "var(--ink)" : "var(--muted)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                >
+                  <LineChartIcon size={13} /> Trend
+                </button>
+              </div>
+            )}
           </div>
 
-          {recentOrders.length === 0 ? (
-            <div className="empty-panel" style={{ minHeight: 200 }}>
-              <BarChart3 size={24} style={{ color: "var(--teal)" }} />
-              <strong>No performance data yet</strong>
-              <span>Complete your first sale to visualize revenue and profit trends.</span>
-            </div>
-          ) : (
-            <ResponsiveContainer width="100%" height={210}>
-              <LineChart
-                data={recentOrders.map((o) => ({
-                  date: o.sale_date.slice(5, 10),
-                  revenue: o.net_total / 100,
-                }))}
-                margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+          {/* Chart Type Selector Pills */}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 16 }}>
+            {[
+              { id: "monthly", label: "Monthly Profit" },
+              { id: "weekly", label: "Weekly Profit" },
+              { id: "daily", label: "Daily Trend" },
+              { id: "products", label: "Top Products" },
+              { id: "channels", label: "Channels" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setChartView(tab.id as ChartView)}
+                style={{
+                  padding: "5px 11px",
+                  borderRadius: 6,
+                  fontSize: 12,
+                  fontWeight: chartView === tab.id ? 600 : 500,
+                  border: `1px solid ${chartView === tab.id ? "#17211f" : "var(--line)"}`,
+                  background: chartView === tab.id ? "#17211f" : "#fff",
+                  color: chartView === tab.id ? "#fff" : "var(--ink)",
+                }}
               >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {loading ? (
+            <div className="empty-panel" style={{ minHeight: 240 }}>
+              <strong>Loading chart data…</strong>
+            </div>
+          ) : periodOrders.length === 0 ? (
+            <div className="empty-panel" style={{ minHeight: 240 }}>
+              <BarChart3 size={24} style={{ color: "var(--teal)" }} />
+              <strong>No sales in {periodLabel.toLowerCase()}</strong>
+              <span>Switch period above or record a sale to visualize charts.</span>
+            </div>
+          ) : chartView === "products" ? (
+            <ResponsiveContainer width="100%" height={250}>
+              <BarChart data={topProductsChartData} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e5e1d7" />
-                <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip formatter={(v) => `${currency} ${Number(v).toLocaleString()}`} />
-                <Line type="monotone" dataKey="revenue" stroke="#0f766e" strokeWidth={2.5} dot={{ r: 3 }} />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCompactNaira(Number(v), "")} />
+                <Tooltip formatter={(v) => `${currency} ${Number(v).toLocaleString("en-NG")}`} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="revenue" name="Revenue" fill="#0f766e" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="profit" name="Gross Profit" fill="#d5a142" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : chartView === "channels" ? (
+            <ResponsiveContainer width="100%" height={250}>
+              <BarChart data={channelChartData} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e1d7" />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCompactNaira(Number(v), "")} />
+                <Tooltip formatter={(v) => `${currency} ${Number(v).toLocaleString("en-NG")}`} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="revenue" name="Revenue" fill="#0f766e" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="grossProfit" name="Gross Profit" fill="#15803d" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : chartStyle === "bar" ? (
+            <ResponsiveContainer width="100%" height={250}>
+              <BarChart data={activeTimeSeries} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e1d7" />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCompactNaira(Number(v), "")} />
+                <Tooltip formatter={(v) => `${currency} ${Number(v).toLocaleString("en-NG")}`} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="revenue" name="Revenue" fill="#0f766e" radius={[4, 4, 0, 0]} />
+                {chartView !== "daily" ? (
+                  <>
+                    <Bar dataKey="netProfit" name="Net Profit" fill="#d5a142" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="expenses" name="OPEX Expenses" fill="#b91c1c" radius={[4, 4, 0, 0]} />
+                  </>
+                ) : (
+                  <Bar dataKey="grossProfit" name="Gross Profit" fill="#d5a142" radius={[4, 4, 0, 0]} />
+                )}
+              </BarChart>
+            </ResponsiveContainer>
+          ) : chartView === "daily" ? (
+            <ResponsiveContainer width="100%" height={250}>
+              <AreaChart data={dailyChartData} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e1d7" />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCompactNaira(Number(v), "")} />
+                <Tooltip formatter={(v) => `${currency} ${Number(v).toLocaleString("en-NG")}`} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Area type="monotone" dataKey="revenue" name="Revenue" stroke="#0f766e" fill="#ccfbf1" strokeWidth={2.5} />
+                <Area type="monotone" dataKey="grossProfit" name="Gross Profit" stroke="#d5a142" fill="#fef3c7" strokeWidth={2} />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <ResponsiveContainer width="100%" height={250}>
+              <LineChart data={activeTimeSeries} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e1d7" />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCompactNaira(Number(v), "")} />
+                <Tooltip formatter={(v) => `${currency} ${Number(v).toLocaleString("en-NG")}`} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Line type="monotone" dataKey="revenue" name="Revenue" stroke="#0f766e" strokeWidth={2.5} dot={{ r: 3 }} />
+                <Line type="monotone" dataKey="netProfit" name="Net Profit" stroke="#d5a142" strokeWidth={2.5} dot={{ r: 3 }} />
+                <Line type="monotone" dataKey="expenses" name="OPEX Expenses" stroke="#b91c1c" strokeWidth={2} dot={{ r: 2 }} />
               </LineChart>
             </ResponsiveContainer>
           )}
         </article>
 
         {/* Investor Snapshot Card */}
-        <article className="panel" style={{ padding: 22 }}>
+        <article className="panel" style={{ padding: 22, marginBottom: 0 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
             <div>
               <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Investor Snapshot</h3>
-              <p style={{ color: "var(--muted)", fontSize: 12 }}>Unit economics overview</p>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>Unit economics ({periodLabel})</p>
             </div>
-            <span className="stock-badge healthy">{pnl?.units_sold ? "Live" : "Waiting"}</span>
+            <span className="stock-badge healthy">{pnl.unitsSold > 0 ? "Live" : "Waiting"}</span>
           </div>
 
           <div style={{ background: "#edf7f4", padding: "14px 18px", borderRadius: 8, marginBottom: 14 }}>
             <span style={{ display: "block", color: "var(--muted)", fontSize: 11.5, textTransform: "uppercase" }}>Real Business Profit</span>
             <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", margin: "4px 0" }}>
-              <strong style={{ fontFamily: "Georgia, serif", fontSize: 26, color: (pnl?.net_profit || 0) < 0 ? "var(--danger)" : "var(--teal-dark)" }}>
-                {formatNaira(pnl?.net_profit || 0, currency)}
+              <strong style={{ fontFamily: "Georgia, serif", fontSize: 26, color: pnl.netProfit < 0 ? "var(--danger)" : "var(--teal-dark)" }}>
+                {formatNaira(pnl.netProfit, currency)}
               </strong>
-              <span className={`stock-badge ${(pnl?.net_profit || 0) >= 0 ? "healthy" : "danger"}`}>
-                {pnl?.net_revenue ? `${((Number(pnl.net_profit) / Number(pnl.net_revenue)) * 100).toFixed(1)}% net margin` : "0% net margin"}
+              <span className={`stock-badge ${pnl.netProfit >= 0 ? "healthy" : "danger"}`}>
+                {pnl.netMarginPercent.toFixed(1)}% net margin
               </span>
             </div>
-            <div style={{ display: "flex", gap: 16, fontSize: 12, color: "#406057", marginTop: 6, borderTop: "1px dashed #bfe2d9", paddingTop: 6 }}>
-              <span>Gross Profit: <strong>{formatNaira(pnl?.gross_profit || 0, currency)}</strong></span>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12, color: "#406057", marginTop: 6, borderTop: "1px dashed #bfe2d9", paddingTop: 6 }}>
+              <span>Revenue: <strong>{formatNaira(pnl.netRevenue, currency)}</strong></span>
               <span>•</span>
-              <span>Expenses: <strong>−{formatNaira(pnl?.opex || 0, currency)}</strong></span>
+              <span>Gross Profit: <strong>{formatNaira(pnl.grossProfit, currency)}</strong></span>
+              <span>•</span>
+              <span>OPEX: <strong>−{formatNaira(pnl.opex, currency)}</strong></span>
             </div>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10, marginBottom: 18, borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
             <div>
               <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Units sold</span>
-              <strong style={{ fontSize: 15 }}>{pnl?.units_sold || 0}</strong>
+              <strong style={{ fontSize: 15 }}>{pnl.unitsSold}</strong>
             </div>
             <div>
               <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Gross margin</span>
               <strong style={{ fontSize: 15, color: "var(--teal)" }}>
-                {pnl?.gross_margin_percent ? `${Number(pnl.gross_margin_percent).toFixed(1)}%` : "0%"}
+                {pnl.grossMarginPercent.toFixed(1)}%
               </strong>
             </div>
             <div>
-              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Expenses (OPEX)</span>
-              <strong style={{ fontSize: 15, color: "var(--danger)" }}>
-                {formatNaira(pnl?.opex || 0, currency)}
-              </strong>
+              <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Orders</span>
+              <strong style={{ fontSize: 15 }}>{pnl.orderCount}</strong>
             </div>
             <div>
               <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Avg order</span>
               <strong style={{ fontSize: 14 }}>
-                {pnl?.units_sold ? formatNaira(Math.round((pnl.net_revenue || 0) / pnl.units_sold), currency) : formatNaira(0, currency)}
+                {formatNaira(pnl.avgOrderValue, currency)}
               </strong>
             </div>
           </div>
 
-          <Link href="/reports" className="outline-button" style={{ width: "100%", justifyContent: "center", fontSize: 13 }}>
-            Open full investor report <ArrowUpRight size={14} />
-          </Link>
+          <div style={{ display: "flex", gap: 8 }}>
+            <Link href="/sales?tab=velocity" className="outline-button" style={{ flex: 1, justifyContent: "center", fontSize: 12.5 }}>
+              <Flame size={14} /> Fast-moving items
+            </Link>
+            <Link href="/reports" className="outline-button" style={{ flex: 1, justifyContent: "center", fontSize: 12.5 }}>
+              <TrendingUp size={14} /> Full P&amp;L pack
+            </Link>
+          </div>
         </article>
       </div>
 
@@ -318,7 +890,7 @@ export default function WorkspaceOverviewContent() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
             <div>
               <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Recent Activity</h3>
-              <p style={{ color: "var(--muted)", fontSize: 12 }}>Sales and cash movements</p>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>Latest sales and cash movements</p>
             </div>
             <Link href="/sales?tab=ledger" style={{ fontSize: 12, color: "var(--teal)", fontWeight: 600, textDecoration: "none" }}>
               All sales →

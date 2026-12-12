@@ -39,6 +39,15 @@ function formatNaira(kobo: number, currency = "NGN") {
   return `${currency} ${(kobo / 100).toLocaleString("en-NG", { minimumFractionDigits: 0 })}`;
 }
 
+function getLocalIso(deltaDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + deltaDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export default function ReportsPage() {
   const { workspace, workspaceId, currency } = useWorkspace();
 
@@ -51,14 +60,12 @@ export default function ReportsPage() {
   const [to, setTo] = useState("");
 
   const loadReport = useCallback(
-    async (periodFrom?: string, periodTo?: string) => {
+    async (periodFrom: string, periodTo: string) => {
       if (!workspaceId) {
         setLoading(false);
         return;
       }
-      const f = periodFrom || from;
-      const t = periodTo || to;
-      if (!f || !t) return;
+      if (!periodFrom || !periodTo) return;
 
       setLoading(true);
       setError("");
@@ -69,7 +76,7 @@ export default function ReportsPage() {
       }
 
       const [{ data: pnlData }, { data: invData }] = await Promise.all([
-        client.rpc("get_workspace_pnl", { target_workspace: workspaceId, period_start: f, period_end: t }),
+        client.rpc("get_workspace_pnl", { target_workspace: workspaceId, period_start: periodFrom, period_end: periodTo }),
         client.rpc("get_workspace_inventory_valuation", { target_workspace: workspaceId }),
       ]);
 
@@ -77,14 +84,12 @@ export default function ReportsPage() {
       if (invData) setInventory(invData as InvRow[]);
       setLoading(false);
     },
-    [workspaceId, from, to]
+    [workspaceId]
   );
 
   useEffect(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 30);
-    const start = d.toISOString().slice(0, 10);
-    const end = new Date().toISOString().slice(0, 10);
+    const start = "2020-01-01";
+    const end = getLocalIso(0);
     setFrom(start);
     setTo(end);
     void loadReport(start, end);
@@ -230,11 +235,43 @@ export default function ReportsPage() {
           <button
             className="outline-button"
             type="button"
-            onClick={() => loadReport()}
+            onClick={() => void loadReport(from, to)}
             style={{ padding: "7px 14px", fontSize: 13 }}
           >
             Update report
           </button>
+
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {[
+              { id: "ALL", label: "All Time" },
+              { id: "MONTH", label: "This Month" },
+              { id: "30D", label: "Last 30D" },
+              { id: "90D", label: "Last 90D" },
+            ].map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="outline-button"
+                style={{ padding: "6px 10px", fontSize: 12 }}
+                onClick={() => {
+                  const t = getLocalIso(0);
+                  const f =
+                    p.id === "ALL"
+                      ? "2020-01-01"
+                      : p.id === "MONTH"
+                        ? `${t.slice(0, 7)}-01`
+                        : p.id === "30D"
+                          ? getLocalIso(-30)
+                          : getLocalIso(-90);
+                  setFrom(f);
+                  setTo(t);
+                  void loadReport(f, t);
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <span style={{ fontSize: 12, color: "var(--muted)" }}>

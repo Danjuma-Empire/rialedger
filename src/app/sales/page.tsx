@@ -535,9 +535,9 @@ export default function SalesPage() {
       return;
     }
 
-    const grossKobo = Math.round(totals.grossTotal * 100);
-    const discountKobo = Math.round(totals.discountTotal * 100);
-    const netKobo = Math.round(totals.netRevenue * 100);
+    const grossKobo = Math.max(0, Math.round(totals.grossTotal * 100));
+    const discountKobo = Math.min(grossKobo, Math.max(0, Math.round(totals.discountTotal * 100)));
+    const netKobo = Math.max(0, grossKobo - discountKobo);
     const paidKobo =
       paymentStatus === "PAID"
         ? netKobo
