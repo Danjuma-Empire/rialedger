@@ -212,7 +212,7 @@ export default function SalesPage() {
   // Velocity (Fast-Moving Products) State
   const [velSearch, setVelSearch] = useState("");
   const [velCategory, setVelCategory] = useState("ALL");
-  const [velWindow, setVelWindow] = useState<"7D" | "30D" | "90D" | "ALL" | "CUSTOM">("30D");
+  const [velWindow, setVelWindow] = useState<"7D" | "30D" | "90D" | "ALL" | "CUSTOM">("ALL");
   const [velFrom, setVelFrom] = useState("");
   const [velTo, setVelTo] = useState("");
   const [velIncludeUnsold, setVelIncludeUnsold] = useState(true);
@@ -2153,7 +2153,9 @@ export default function SalesPage() {
               </div>
               <strong>{velocityHighlights.unsoldCount}</strong>
               <div className="metric-note">
-                <span>Catalog items with 0 sales in period</span>
+                <span>
+                  Catalog items with 0 sales ({velWindow === "ALL" ? "All time" : velWindow === "CUSTOM" ? "Custom range" : `Last ${velWindow}`})
+                </span>
               </div>
             </article>
           </section>
