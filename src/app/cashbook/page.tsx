@@ -4,13 +4,16 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   CircleDollarSign,
+  Edit3,
   LoaderCircle,
   Plus,
+  Search,
+  Trash2,
   WalletCards,
   X,
 } from "lucide-react";
 import Link from "next/link";
-import React, { FormEvent, useCallback, useEffect, useState } from "react";
+import React, { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "../../components/AppShell";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 import { useWorkspace } from "../../lib/workspace-context";
@@ -54,6 +57,13 @@ function formatNaira(kobo: number, currency = "NGN") {
   return `${currency} ${(kobo / 100).toLocaleString("en-NG")}`;
 }
 
+function getLocalIsoDate(d = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export default function CashbookPage() {
   const { workspaceId, currency } = useWorkspace();
 
@@ -62,6 +72,22 @@ export default function CashbookPage() {
   const [error, setError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<"ALL" | EntryType>("ALL");
+
+  // Edit & Delete Modal State
+  const [editingEntry, setEditingEntry] = useState<CashbookEntry | null>(null);
+  const [editType, setEditType] = useState<EntryType>("OPEX");
+  const [editCategory, setEditCategory] = useState("");
+  const [editAmountNaira, setEditAmountNaira] = useState("");
+  const [editDate, setEditDate] = useState("");
+  const [editMethod, setEditMethod] = useState("BANK_TRANSFER");
+  const [editNotes, setEditNotes] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState("");
+
+  const [deletingEntry, setDeletingEntry] = useState<CashbookEntry | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   // Form state (in Naira)
   const [entryType, setEntryType] = useState<EntryType>("OPEX");
@@ -72,7 +98,7 @@ export default function CashbookPage() {
   const [notes, setNotes] = useState("");
 
   useEffect(() => {
-    setEntryDate(new Date().toISOString().slice(0, 10));
+    setEntryDate(getLocalIsoDate());
   }, []);
 
   const loadEntries = useCallback(async () => {
@@ -94,7 +120,7 @@ export default function CashbookPage() {
       .eq("is_voided", false)
       .order("entry_date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(60);
+      .limit(200);
 
     if (loadError) {
       setError(loadError.message);
@@ -107,6 +133,96 @@ export default function CashbookPage() {
   useEffect(() => {
     void loadEntries();
   }, [loadEntries]);
+
+  const filteredEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return entries.filter((entry) => {
+      if (typeFilter !== "ALL" && entry.entry_type !== typeFilter) return false;
+      if (!q) return true;
+      return (
+        entry.category.toLowerCase().includes(q) ||
+        (entry.notes || "").toLowerCase().includes(q) ||
+        entry.payment_method.toLowerCase().includes(q)
+      );
+    });
+  }, [entries, searchQuery, typeFilter]);
+
+  function openEditModal(entry: CashbookEntry) {
+    setEditingEntry(entry);
+    setEditType(entry.entry_type);
+    setEditCategory(entry.category);
+    setEditAmountNaira(String(entry.amount / 100));
+    setEditDate(entry.entry_date);
+    setEditMethod(entry.payment_method || "BANK_TRANSFER");
+    setEditNotes(entry.notes || "");
+    setEditError("");
+  }
+
+  async function handleUpdateEntry(e: FormEvent) {
+    e.preventDefault();
+    if (!editingEntry || !workspaceId) return;
+    const nairaVal = Number(editAmountNaira);
+    if (!Number.isFinite(nairaVal) || nairaVal <= 0) {
+      setEditError("Amount must be greater than zero.");
+      return;
+    }
+    if (!editCategory.trim()) {
+      setEditError("Category / description is required.");
+      return;
+    }
+    setEditSaving(true);
+    setEditError("");
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setEditSaving(false);
+      return;
+    }
+
+    const { error: updError } = await client
+      .from("cashbook_entries")
+      .update({
+        entry_type: editType,
+        category: editCategory.trim(),
+        amount: Math.round(nairaVal * 100),
+        entry_date: editDate || getLocalIsoDate(),
+        payment_method: editMethod,
+        notes: editNotes.trim() || null,
+      })
+      .eq("id", editingEntry.id)
+      .eq("workspace_id", workspaceId);
+
+    if (updError) {
+      setEditError(updError.message);
+    } else {
+      setEditingEntry(null);
+      await loadEntries();
+    }
+    setEditSaving(false);
+  }
+
+  async function handleDeleteEntry() {
+    if (!deletingEntry || !workspaceId) return;
+    setDeleteBusy(true);
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setDeleteBusy(false);
+      return;
+    }
+
+    const { error: delError } = await client
+      .from("cashbook_entries")
+      .update({ is_voided: true })
+      .eq("id", deletingEntry.id)
+      .eq("workspace_id", workspaceId);
+
+    if (delError) {
+      setError(delError.message);
+    } else {
+      setDeletingEntry(null);
+      await loadEntries();
+    }
+    setDeleteBusy(false);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -425,12 +541,46 @@ export default function CashbookPage() {
 
       {/* Ledger Table */}
       <section className="panel" style={{ padding: 0 }}>
-        <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div
+          style={{
+            padding: "16px 20px",
+            borderBottom: "1px solid var(--line)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
           <div>
-            <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Recent Cashbook Activity</h3>
-            <p style={{ color: "var(--muted)", fontSize: 12 }}>Auditable log of operating costs and capital</p>
+            <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Cashbook Activity</h3>
+            <p style={{ color: "var(--muted)", fontSize: 12 }}>
+              Auditable log of operating costs, capital &amp; drawings ({filteredEntries.length} shown)
+            </p>
           </div>
-          <span style={{ fontSize: 12, color: "var(--muted)" }}>{entries.length} entries recorded</span>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <div style={{ position: "relative" }}>
+              <Search size={14} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
+              <input
+                type="text"
+                placeholder="Search category or notes…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                style={{ paddingLeft: 30, fontSize: 13, minWidth: 190 }}
+              />
+            </div>
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value as "ALL" | EntryType)}
+              style={{ fontSize: 13, width: "auto" }}
+            >
+              <option value="ALL">All types</option>
+              <option value="OPEX">Operating expenses</option>
+              <option value="CAPITAL_IN">Capital injections</option>
+              <option value="OWNER_DRAWING">Owner drawings</option>
+              <option value="OTHER_INCOME">Other income</option>
+            </select>
+          </div>
         </div>
 
         {loading ? (
@@ -438,19 +588,25 @@ export default function CashbookPage() {
             <LoaderCircle size={20} className="spin" />
             <span>Loading ledger records…</span>
           </div>
-        ) : entries.length === 0 ? (
+        ) : filteredEntries.length === 0 ? (
           <div className="empty-panel" style={{ padding: "40px 20px" }}>
             <WalletCards size={32} style={{ color: "var(--teal)" }} />
-            <strong>No cashbook entries recorded yet</strong>
-            <span>Log initial equity, operating expenses, or drawings to track live cash position.</span>
-            <button
-              className="primary-button"
-              type="button"
-              style={{ marginTop: 14 }}
-              onClick={() => setShowAddForm(true)}
-            >
-              <Plus size={16} /> Record opening cash entry
-            </button>
+            <strong>{entries.length === 0 ? "No cashbook entries recorded yet" : "No matching cashbook entries"}</strong>
+            <span>
+              {entries.length === 0
+                ? "Log initial equity, operating expenses, or drawings to track live cash position."
+                : "Try clearing your search or entry type filter."}
+            </span>
+            {entries.length === 0 && (
+              <button
+                className="primary-button"
+                type="button"
+                style={{ marginTop: 14 }}
+                onClick={() => setShowAddForm(true)}
+              >
+                <Plus size={16} /> Record opening cash entry
+              </button>
+            )}
           </div>
         ) : (
           <div className="table-wrapper">
@@ -463,10 +619,11 @@ export default function CashbookPage() {
                   <th>Method</th>
                   <th>Notes</th>
                   <th>Amount</th>
+                  <th style={{ textAlign: "right" }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {entries.map((entry) => {
+                {filteredEntries.map((entry) => {
                   const isPositive = entry.entry_type === "CAPITAL_IN" || entry.entry_type === "OTHER_INCOME";
                   return (
                     <tr key={entry.id}>
@@ -479,12 +636,32 @@ export default function CashbookPage() {
                         </span>
                       </td>
                       <td>{entry.entry_date}</td>
-                      <td>{entry.payment_method.replace("_", " ")}</td>
+                      <td>{entry.payment_method.replace(/_/g, " ")}</td>
                       <td style={{ color: "var(--muted)", fontSize: 12.5 }}>{entry.notes || "—"}</td>
                       <td>
                         <strong style={{ fontSize: 14, color: isPositive ? "var(--teal)" : "var(--danger)" }}>
                           {isPositive ? "+" : "−"} {formatNaira(entry.amount, currency)}
                         </strong>
+                      </td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <button
+                          type="button"
+                          className="outline-button"
+                          style={{ padding: "5px 9px", fontSize: 12, marginRight: 6 }}
+                          onClick={() => openEditModal(entry)}
+                          title="Edit entry"
+                        >
+                          <Edit3 size={13} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="outline-button"
+                          style={{ padding: "5px 9px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
+                          onClick={() => setDeletingEntry(entry)}
+                          title="Delete entry"
+                        >
+                          <Trash2 size={13} />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -494,6 +671,128 @@ export default function CashbookPage() {
           </div>
         )}
       </section>
+
+      {/* Edit Cashbook Entry Modal */}
+      {editingEntry && (
+        <div className="modal-overlay" onClick={() => setEditingEntry(null)}>
+          <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">Correct Entry</span>
+                <h3>Edit Cashbook Entry</h3>
+              </div>
+              <button type="button" className="modal-close-btn" onClick={() => setEditingEntry(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateEntry} style={{ display: "grid", gap: 12 }}>
+              <div className="form-group">
+                <label>Entry Type</label>
+                <select value={editType} onChange={(e) => setEditType(e.target.value as EntryType)}>
+                  <option value="OPEX">Operating expense (OPEX)</option>
+                  <option value="CAPITAL_IN">Capital injection</option>
+                  <option value="OWNER_DRAWING">Owner drawing</option>
+                  <option value="OTHER_INCOME">Other income</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Category / Description</label>
+                <input
+                  type="text"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                  required
+                />
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div className="form-group">
+                  <label>Amount ({currency})</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={editAmountNaira}
+                    onChange={(e) => setEditAmountNaira(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Date</label>
+                  <input
+                    type="date"
+                    value={editDate}
+                    onChange={(e) => setEditDate(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label>Payment Method</label>
+                <select value={editMethod} onChange={(e) => setEditMethod(e.target.value)}>
+                  <option value="BANK_TRANSFER">Bank Transfer</option>
+                  <option value="CASH">Cash</option>
+                  <option value="POS">POS / Card</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Notes</label>
+                <input
+                  type="text"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="Optional notes"
+                />
+              </div>
+              {editError && <p className="login-error">{editError}</p>}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 6 }}>
+                <button type="button" className="outline-button" onClick={() => setEditingEntry(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="primary-button" disabled={editSaving}>
+                  {editSaving ? <LoaderCircle size={15} className="spin" /> : null}
+                  {editSaving ? "Saving…" : "Save changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deletingEntry && (
+        <div className="modal-overlay" onClick={() => setDeletingEntry(null)}>
+          <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">Remove Entry</span>
+                <h3>Delete Cashbook Entry?</h3>
+              </div>
+              <button type="button" className="modal-close-btn" onClick={() => setDeletingEntry(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <p style={{ fontSize: 13.5, color: "var(--muted)", marginBottom: 16 }}>
+              Are you sure you want to remove <strong>{deletingEntry.category}</strong> (
+              <strong>{formatNaira(deletingEntry.amount, currency)}</strong> on {deletingEntry.entry_date})? Your Cash at Hand and OPEX totals will update immediately.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button type="button" className="outline-button" onClick={() => setDeletingEntry(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                style={{ background: "var(--danger)" }}
+                disabled={deleteBusy}
+                onClick={() => void handleDeleteEntry()}
+              >
+                {deleteBusy ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
+                {deleteBusy ? "Deleting…" : "Delete entry"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

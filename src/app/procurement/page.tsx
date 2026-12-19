@@ -3,13 +3,19 @@
 import { Decimal } from "decimal.js";
 import {
   ArrowLeft,
+  CalendarDays,
   CheckCircle2,
   CircleHelp,
+  Edit3,
+  History,
   LoaderCircle,
+  Package,
   Plus,
   Save,
+  Search,
   Trash2,
   Truck,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -34,14 +40,58 @@ interface ProcLine {
   rawUnitCostNaira: string;
 }
 
+interface ProcurementItemRecord {
+  id: string;
+  item_id: string;
+  quantity: number;
+  raw_unit_cost: number;
+  allocated_logistics_unit: number;
+  final_landed_unit_cost: number;
+  catalog_items?: { id: string; sku: string; name: string; category: string } | null;
+}
+
+interface ProcurementBatchRecord {
+  id: string;
+  batch_code: string;
+  purchase_date: string;
+  supplier_or_market: string | null;
+  logistics_cost: number;
+  allocation_mode: AllocationMode;
+  receipt_url: string | null;
+  created_at: string;
+  procurement_items: ProcurementItemRecord[];
+}
+
+function getLocalIsoDate(d = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export default function ProcurementPage() {
   const { workspaceId, currency } = useWorkspace();
 
+  const [activeTab, setActiveTab] = useState<"RECORD" | "HISTORY">("RECORD");
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [batches, setBatches] = useState<ProcurementBatchRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [savedBatchCode, setSavedBatchCode] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  // History filters & modals
+  const [batchSearch, setBatchSearch] = useState("");
+  const [batchSort, setBatchSort] = useState<"NEWEST" | "COST_DESC">("NEWEST");
+  const [editingBatch, setEditingBatch] = useState<ProcurementBatchRecord | null>(null);
+  const [editBatchDate, setEditBatchDate] = useState("");
+  const [editBatchSupplier, setEditBatchSupplier] = useState("");
+  const [editBatchReceipt, setEditBatchReceipt] = useState("");
+  const [editBatchBusy, setEditBatchBusy] = useState(false);
+
+  const [deletingBatch, setDeletingBatch] = useState<ProcurementBatchRecord | null>(null);
+  const [reverseStockOnDelete, setReverseStockOnDelete] = useState(true);
+  const [deleteBatchBusy, setDeleteBatchBusy] = useState(false);
 
   // Run form
   const [batchCode, setBatchCode] = useState("");
@@ -56,7 +106,7 @@ export default function ProcurementPage() {
 
   useEffect(() => {
     setBatchCode(`BATCH-${Date.now().toString().slice(-6)}`);
-    setPurchaseDate(new Date().toISOString().slice(0, 10));
+    setPurchaseDate(getLocalIsoDate());
   }, []);
 
   const loadCatalog = useCallback(async () => {
@@ -70,18 +120,34 @@ export default function ProcurementPage() {
       setLoading(false);
       return;
     }
-    const { data } = await client
-      .from("catalog_items")
-      .select("id, sku, name, category, stock_on_hand, weighted_avg_cost")
-      .eq("workspace_id", workspaceId)
-      .eq("is_active", true)
-      .order("name");
+    const [{ data }, { data: batchRows }] = await Promise.all([
+      client
+        .from("catalog_items")
+        .select("id, sku, name, category, stock_on_hand, weighted_avg_cost")
+        .eq("workspace_id", workspaceId)
+        .eq("is_active", true)
+        .order("name"),
+      client
+        .from("procurement_batches")
+        .select(`
+          id, batch_code, purchase_date, supplier_or_market, logistics_cost, allocation_mode, receipt_url, created_at,
+          procurement_items (
+            id, item_id, quantity, raw_unit_cost, allocated_logistics_unit, final_landed_unit_cost,
+            catalog_items (id, sku, name, category)
+          )
+        `)
+        .eq("workspace_id", workspaceId)
+        .order("purchase_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(150),
+    ]);
 
     const prods = (data ?? []) as CatalogItem[];
     setCatalog(prods);
     if (prods.length > 0) {
       setLines((prev) => (prev[0]?.itemId ? prev : [{ itemId: prods[0].id, quantity: "1", rawUnitCostNaira: "0" }]));
     }
+    setBatches((batchRows ?? []) as unknown as ProcurementBatchRecord[]);
     setLoading(false);
   }, [workspaceId]);
 
@@ -239,6 +305,108 @@ export default function ProcurementPage() {
 
     setSavedBatchCode(batchCode);
     setIsSaving(false);
+    void loadCatalog();
+  }
+
+  const batchSummary = useMemo(() => {
+    let totalUnits = 0;
+    let totalLogisticsKobo = 0;
+    let totalLandedKobo = 0;
+    for (const b of batches) {
+      totalLogisticsKobo += Number(b.logistics_cost || 0);
+      for (const it of b.procurement_items || []) {
+        const qty = Number(it.quantity || 0);
+        totalUnits += qty;
+        totalLandedKobo += qty * Number(it.final_landed_unit_cost || 0);
+      }
+    }
+    return { totalUnits, totalLogisticsKobo, totalLandedKobo };
+  }, [batches]);
+
+  const filteredBatches = useMemo(() => {
+    const q = batchSearch.trim().toLowerCase();
+    const list = batches.filter((b) => {
+      if (!q) return true;
+      const hitMeta =
+        b.batch_code.toLowerCase().includes(q) ||
+        (b.supplier_or_market || "").toLowerCase().includes(q) ||
+        b.purchase_date.includes(q);
+      const hitItem = (b.procurement_items || []).some(
+        (it) =>
+          (it.catalog_items?.name || "").toLowerCase().includes(q) ||
+          (it.catalog_items?.sku || "").toLowerCase().includes(q)
+      );
+      return hitMeta || hitItem;
+    });
+    return [...list].sort((a, b) => {
+      if (batchSort === "COST_DESC") {
+        const aCost = (a.procurement_items || []).reduce((s, it) => s + Number(it.quantity) * Number(it.final_landed_unit_cost), 0);
+        const bCost = (b.procurement_items || []).reduce((s, it) => s + Number(it.quantity) * Number(it.final_landed_unit_cost), 0);
+        return bCost - aCost;
+      }
+      return b.purchase_date.localeCompare(a.purchase_date) || b.created_at.localeCompare(a.created_at);
+    });
+  }, [batches, batchSearch, batchSort]);
+
+  async function handleUpdateBatch(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingBatch || !workspaceId) return;
+    setEditBatchBusy(true);
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setEditBatchBusy(false);
+      return;
+    }
+    const { error: updErr } = await client
+      .from("procurement_batches")
+      .update({
+        purchase_date: editBatchDate || getLocalIsoDate(),
+        supplier_or_market: editBatchSupplier.trim() || null,
+        receipt_url: editBatchReceipt.trim() || null,
+      })
+      .eq("id", editingBatch.id)
+      .eq("workspace_id", workspaceId);
+
+    if (updErr) {
+      setError(updErr.message);
+    } else {
+      setEditingBatch(null);
+      await loadCatalog();
+    }
+    setEditBatchBusy(false);
+  }
+
+  async function handleDeleteBatch() {
+    if (!deletingBatch || !workspaceId) return;
+    setDeleteBatchBusy(true);
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setDeleteBatchBusy(false);
+      return;
+    }
+
+    if (reverseStockOnDelete) {
+      for (const it of deletingBatch.procurement_items || []) {
+        const prod = catalog.find((c) => c.id === it.item_id);
+        if (prod) {
+          const nextStock = Math.max(0, Number(prod.stock_on_hand || 0) - Number(it.quantity || 0));
+          await client.from("catalog_items").update({ stock_on_hand: nextStock }).eq("id", it.item_id);
+        }
+      }
+    }
+
+    await client
+      .from("cashbook_entries")
+      .update({ is_voided: true })
+      .eq("workspace_id", workspaceId)
+      .eq("category", `Stock Purchase (${deletingBatch.batch_code})`);
+
+    await client.from("procurement_items").delete().eq("batch_id", deletingBatch.id);
+    await client.from("procurement_batches").delete().eq("id", deletingBatch.id).eq("workspace_id", workspaceId);
+
+    setDeletingBatch(null);
+    setDeleteBatchBusy(false);
+    await loadCatalog();
   }
 
   if (savedBatchCode) {
@@ -253,7 +421,7 @@ export default function ProcurementPage() {
             New stock has been received and added to inventory. Weighted average costs (WAC) and logistics allocations have been automatically updated!
           </p>
 
-          <div style={{ display: "flex", gap: 12, justifyContent: "center" }}>
+          <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
             <button
               className="primary-button"
               type="button"
@@ -264,6 +432,17 @@ export default function ProcurementPage() {
               }}
             >
               <Plus size={16} /> Record another batch
+            </button>
+            <button
+              className="outline-button"
+              type="button"
+              onClick={() => {
+                setSavedBatchCode(null);
+                setActiveTab("HISTORY");
+                void loadCatalog();
+              }}
+            >
+              <History size={16} /> View sourcing history
             </button>
             <Link className="outline-button" href="/inventory">
               View inventory catalog
@@ -277,19 +456,48 @@ export default function ProcurementPage() {
   return (
     <AppShell
       pageTitle="Sourcing & Stock In"
-      pageKicker="Landed Cost Allocation"
+      pageKicker="Landed Cost & Batch Ledger"
       actions={
-        <button
-          className="primary-button"
-          type="button"
-          disabled={isSaving || loading || catalog.length === 0}
-          onClick={handleSave}
-        >
-          {isSaving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}
-          {isSaving ? "Saving run…" : "Post sourcing run"}
-        </button>
+        activeTab === "RECORD" ? (
+          <button
+            className="primary-button"
+            type="button"
+            disabled={isSaving || loading || catalog.length === 0}
+            onClick={handleSave}
+          >
+            {isSaving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}
+            {isSaving ? "Saving run…" : "Post sourcing run"}
+          </button>
+        ) : (
+          <button
+            className="primary-button"
+            type="button"
+            onClick={() => setActiveTab("RECORD")}
+          >
+            <Plus size={16} /> New sourcing run
+          </button>
+        )
       }
     >
+      {/* Top Tab Switcher */}
+      <div style={{ display: "flex", gap: 8, marginBottom: 18, flexWrap: "wrap", maxWidth: 1080, margin: "0 auto 18px" }}>
+        <button
+          type="button"
+          className={activeTab === "RECORD" ? "primary-button" : "outline-button"}
+          onClick={() => setActiveTab("RECORD")}
+        >
+          <Truck size={15} /> Record Sourcing Run
+        </button>
+        <button
+          type="button"
+          className={activeTab === "HISTORY" ? "primary-button" : "outline-button"}
+          onClick={() => setActiveTab("HISTORY")}
+        >
+          <History size={15} /> Sourcing History &amp; Batches ({batches.length})
+        </button>
+      </div>
+
+      {activeTab === "RECORD" && (
       <div style={{ display: "flex", flexDirection: "column", gap: 20, maxWidth: 1080, margin: "0 auto" }}>
         {error && (
           <p className="login-error" role="alert">
@@ -585,6 +793,300 @@ export default function ProcurementPage() {
           )}
         </section>
       </div>
+      )}
+
+      {/* TAB 2: SOURCING HISTORY & BATCH LEDGER */}
+      {activeTab === "HISTORY" && (
+        <div style={{ display: "grid", gap: 18, maxWidth: 1080, margin: "0 auto" }}>
+          <div className="kpi-grid">
+            <article className="kpi-card">
+              <div className="kpi-top">
+                <span>Sourcing runs</span>
+                <Truck size={17} style={{ color: "var(--teal)" }} />
+              </div>
+              <strong>{batches.length} batches</strong>
+              <p>Total stock-in postings recorded</p>
+            </article>
+            <article className="kpi-card">
+              <div className="kpi-top">
+                <span>Units restocked</span>
+                <Package size={17} style={{ color: "var(--teal)" }} />
+              </div>
+              <strong>{batchSummary.totalUnits.toLocaleString("en-NG")} units</strong>
+              <p>Across all sourcing runs</p>
+            </article>
+            <article className="kpi-card">
+              <div className="kpi-top">
+                <span>Logistics spent</span>
+                <CalendarDays size={17} style={{ color: "#b45309" }} />
+              </div>
+              <strong>{currency} {(batchSummary.totalLogisticsKobo / 100).toLocaleString("en-NG")}</strong>
+              <p>Allocated into landed unit costs</p>
+            </article>
+            <article className="kpi-card">
+              <div className="kpi-top">
+                <span>Total landed investment</span>
+                <CheckCircle2 size={17} style={{ color: "var(--teal)" }} />
+              </div>
+              <strong>{currency} {(batchSummary.totalLandedKobo / 100).toLocaleString("en-NG")}</strong>
+              <p>Stock + logistics combined</p>
+            </article>
+          </div>
+
+          <section className="panel" style={{ padding: "14px 18px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <div style={{ position: "relative", flex: "1 1 260px" }}>
+              <Search size={15} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
+              <input
+                type="text"
+                placeholder="Search by batch code, supplier, date, or product…"
+                value={batchSearch}
+                onChange={(e) => setBatchSearch(e.target.value)}
+                style={{ paddingLeft: 32, width: "100%" }}
+              />
+            </div>
+            <select
+              value={batchSort}
+              onChange={(e) => setBatchSort(e.target.value as "NEWEST" | "COST_DESC")}
+              style={{ width: "auto" }}
+            >
+              <option value="NEWEST">Sort: Newest first</option>
+              <option value="COST_DESC">Sort: Highest cost</option>
+            </select>
+          </section>
+
+          {loading ? (
+            <div className="panel empty-panel compact">
+              <LoaderCircle size={20} className="spin" />
+              <span>Loading sourcing history…</span>
+            </div>
+          ) : filteredBatches.length === 0 ? (
+            <div className="panel empty-panel" style={{ padding: "40px 20px" }}>
+              <Truck size={32} style={{ color: "var(--teal)" }} />
+              <strong>{batches.length === 0 ? "No sourcing runs posted yet" : "No matching sourcing batches"}</strong>
+              <span>
+                {batches.length === 0
+                  ? "Record your first market purchase or restock batch to see landed cost history here."
+                  : "Try adjusting your search query."}
+              </span>
+            </div>
+          ) : (
+            <div style={{ display: "grid", gap: 14 }}>
+              {filteredBatches.map((batch) => {
+                const batchTotalKobo = (batch.procurement_items || []).reduce(
+                  (s, it) => s + Number(it.quantity || 0) * Number(it.final_landed_unit_cost || 0),
+                  0
+                );
+                const batchUnits = (batch.procurement_items || []).reduce((s, it) => s + Number(it.quantity || 0), 0);
+
+                return (
+                  <article key={batch.id} className="panel" style={{ padding: 0, overflow: "hidden" }}>
+                    <div
+                      style={{
+                        padding: "14px 18px",
+                        background: "#faf9f6",
+                        borderBottom: "1px solid var(--line)",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 12,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <strong style={{ fontSize: 15 }}>#{batch.batch_code}</strong>
+                          <span style={{ background: "#edf7f4", color: "var(--teal-dark)", fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999 }}>
+                            {batch.purchase_date}
+                          </span>
+                          <span style={{ background: "#f2f0ea", fontSize: 11, padding: "2px 8px", borderRadius: 4 }}>
+                            {batch.allocation_mode === "EQUAL_UNIT" ? "Equal / unit" : "Value-weighted"}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "var(--muted)", marginTop: 4 }}>
+                          Supplier: <strong>{batch.supplier_or_market || "Not specified"}</strong> · {batchUnits} units · Logistics:{" "}
+                          {currency} {(Number(batch.logistics_cost || 0) / 100).toLocaleString("en-NG")}
+                          {batch.receipt_url ? ` · Ref: ${batch.receipt_url}` : ""}
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <div style={{ textAlign: "right", marginRight: 6 }}>
+                          <span style={{ display: "block", fontSize: 11, color: "var(--muted)" }}>Total Landed</span>
+                          <strong style={{ fontSize: 16, color: "var(--teal-dark)" }}>
+                            {currency} {(batchTotalKobo / 100).toLocaleString("en-NG")}
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          className="outline-button"
+                          style={{ padding: "5px 10px", fontSize: 12 }}
+                          onClick={() => {
+                            setEditingBatch(batch);
+                            setEditBatchDate(batch.purchase_date);
+                            setEditBatchSupplier(batch.supplier_or_market || "");
+                            setEditBatchReceipt(batch.receipt_url || "");
+                          }}
+                        >
+                          <Edit3 size={13} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="outline-button"
+                          style={{ padding: "5px 10px", fontSize: 12, color: "var(--danger)", borderColor: "#fecaca" }}
+                          onClick={() => {
+                            setDeletingBatch(batch);
+                            setReverseStockOnDelete(true);
+                          }}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="table-wrapper">
+                      <table className="app-table">
+                        <thead>
+                          <tr>
+                            <th>Product</th>
+                            <th>Qty</th>
+                            <th>Raw Unit Cost</th>
+                            <th>Logistics / Unit</th>
+                            <th>Final Landed / Unit</th>
+                            <th style={{ textAlign: "right" }}>Line Total</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(batch.procurement_items || []).map((it) => {
+                            const lineKobo = Number(it.quantity || 0) * Number(it.final_landed_unit_cost || 0);
+                            return (
+                              <tr key={it.id}>
+                                <td>
+                                  <strong style={{ fontSize: 13 }}>{it.catalog_items?.name || "Item"}</strong>
+                                  {it.catalog_items?.sku && (
+                                    <span style={{ display: "block", fontSize: 11, color: "var(--muted)" }}>
+                                      {it.catalog_items.sku}
+                                    </span>
+                                  )}
+                                </td>
+                                <td>{it.quantity}</td>
+                                <td>{currency} {(Number(it.raw_unit_cost || 0) / 100).toLocaleString("en-NG")}</td>
+                                <td style={{ color: "#b45309" }}>
+                                  +{currency} {(Number(it.allocated_logistics_unit || 0) / 100).toLocaleString("en-NG")}
+                                </td>
+                                <td style={{ color: "var(--teal-dark)", fontWeight: 600 }}>
+                                  {currency} {(Number(it.final_landed_unit_cost || 0) / 100).toLocaleString("en-NG")}
+                                </td>
+                                <td style={{ textAlign: "right", fontWeight: 700 }}>
+                                  {currency} {(lineKobo / 100).toLocaleString("en-NG")}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Edit Batch Metadata Modal */}
+      {editingBatch && (
+        <div className="modal-overlay" onClick={() => setEditingBatch(null)}>
+          <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">Sourcing Batch</span>
+                <h3>Edit #{editingBatch.batch_code}</h3>
+              </div>
+              <button type="button" className="modal-close-btn" onClick={() => setEditingBatch(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateBatch} style={{ display: "grid", gap: 12 }}>
+              <div className="form-group">
+                <label>Purchase Date</label>
+                <input type="date" value={editBatchDate} onChange={(e) => setEditBatchDate(e.target.value)} required />
+              </div>
+              <div className="form-group">
+                <label>Supplier or Market</label>
+                <input
+                  type="text"
+                  value={editBatchSupplier}
+                  onChange={(e) => setEditBatchSupplier(e.target.value)}
+                  placeholder="e.g. Balogun Market"
+                />
+              </div>
+              <div className="form-group">
+                <label>Invoice / Receipt Reference</label>
+                <input
+                  type="text"
+                  value={editBatchReceipt}
+                  onChange={(e) => setEditBatchReceipt(e.target.value)}
+                  placeholder="Optional reference"
+                />
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 6 }}>
+                <button type="button" className="outline-button" onClick={() => setEditingBatch(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="primary-button" disabled={editBatchBusy}>
+                  {editBatchBusy ? <LoaderCircle size={15} className="spin" /> : null}
+                  {editBatchBusy ? "Saving…" : "Save changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Batch Confirmation Modal */}
+      {deletingBatch && (
+        <div className="modal-overlay" onClick={() => setDeletingBatch(null)}>
+          <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">Remove Sourcing Run</span>
+                <h3>Delete #{deletingBatch.batch_code}?</h3>
+              </div>
+              <button type="button" className="modal-close-btn" onClick={() => setDeletingBatch(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <p style={{ fontSize: 13.5, color: "var(--muted)", marginBottom: 14 }}>
+              This will delete the sourcing batch record and void any linked Cashbook deduction for{" "}
+              <strong>Stock Purchase ({deletingBatch.batch_code})</strong>.
+            </p>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 18, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={reverseStockOnDelete}
+                onChange={(e) => setReverseStockOnDelete(e.target.checked)}
+                style={{ width: 16, height: 16 }}
+              />
+              Also subtract the batch quantities from current Inventory Stock on Hand
+            </label>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button type="button" className="outline-button" onClick={() => setDeletingBatch(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                style={{ background: "var(--danger)" }}
+                disabled={deleteBatchBusy}
+                onClick={() => void handleDeleteBatch()}
+              >
+                {deleteBatchBusy ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}
+                {deleteBatchBusy ? "Deleting…" : "Delete batch"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
