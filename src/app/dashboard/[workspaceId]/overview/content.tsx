@@ -1042,12 +1042,29 @@ export default function WorkspaceOverviewContent() {
               <span>Add products to track category margins.</span>
             </div>
           ) : (
-            <div className="category-list">
+            <div className="category-list" style={{ display: "grid", gap: 10 }}>
               {inventory.map((row) => (
-                <div className="category-row" key={row.category}>
+                <div
+                  className="category-row"
+                  key={row.category}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 12,
+                    padding: "12px 14px",
+                    background: "#faf9f6",
+                    border: "1px solid var(--line)",
+                    borderRadius: 8,
+                  }}
+                >
                   <div>
-                    <strong>{row.category}</strong>
-                    <span>{row.units} units in stock · {formatNaira(row.inventory_value, currency)}</span>
+                    <strong style={{ display: "block", fontSize: 14.5, color: "var(--ink)" }}>
+                      {row.category}
+                    </strong>
+                    <span style={{ display: "block", fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                      {row.units} units in stock · {formatNaira(row.inventory_value, currency)}
+                    </span>
                   </div>
                   <span className={`margin-pill ${Number(row.estimated_margin_percent) > 20 ? "good" : "low"}`}>
                     {Number(row.estimated_margin_percent).toFixed(1)}% margin
