@@ -192,11 +192,11 @@ export function downloadReceiptPdf(payload: ReceiptPayload): void {
 
   const pillWidth = 42;
   const pillX = pageWidth - marginX - 5 - pillWidth;
-  pdf.setFillColor(...statusMeta.fill);
+  pdf.setFillColor(statusMeta.fill[0], statusMeta.fill[1], statusMeta.fill[2]);
   pdf.roundedRect(pillX, y + 9.5, pillWidth, 7, 1.5, 1.5, "F");
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(8.5);
-  pdf.setTextColor(...statusMeta.text);
+  pdf.setTextColor(statusMeta.text[0], statusMeta.text[1], statusMeta.text[2]);
   pdf.text(statusMeta.label, pillX + pillWidth / 2, y + 14.3, { align: "center" });
 
   pdf.setFont("helvetica", "normal");
