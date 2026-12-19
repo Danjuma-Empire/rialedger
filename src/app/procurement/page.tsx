@@ -50,6 +50,8 @@ export default function ProcurementPage() {
   const [receipt, setReceipt] = useState("");
   const [logisticsNaira, setLogisticsNaira] = useState("0");
   const [mode, setMode] = useState<AllocationMode>("EQUAL_UNIT");
+  const [deductFromCashAtHand, setDeductFromCashAtHand] = useState(true);
+  const [cashPaymentMethod, setCashPaymentMethod] = useState<"CASH" | "TRANSFER" | "POS">("CASH");
   const [lines, setLines] = useState<ProcLine[]>([{ itemId: "", quantity: "1", rawUnitCostNaira: "0" }]);
 
   useEffect(() => {
@@ -212,6 +214,27 @@ export default function ProcurementPage() {
           weighted_avg_cost: Math.round(newWacKobo.toNumber()),
         })
         .eq("id", l.itemId);
+    }
+
+    // 4. Optional Cash-at-Hand deduction (when reinvesting business cash)
+    const totalBatchKobo = Math.round(totalPurchase.toNumber() * 100);
+    if (deductFromCashAtHand && totalBatchKobo > 0) {
+      const { error: cashError } = await client.from("cashbook_entries").insert({
+        workspace_id: workspaceId,
+        entry_date: purchaseDate || new Date().toISOString().slice(0, 10),
+        entry_type: "OWNER_DRAWING",
+        category: `Stock Purchase (${batchCode})`,
+        amount: totalBatchKobo,
+        payment_method: cashPaymentMethod,
+        notes: supplier.trim()
+          ? `Sourcing run from ${supplier.trim()} (deducted from cash at hand)`
+          : `Sourcing run ${batchCode} (deducted from cash at hand)`,
+      });
+      if (cashError) {
+        setError(`Stock updated, but failed to record cashbook deduction: ${cashError.message}`);
+        setIsSaving(false);
+        return;
+      }
     }
 
     setSavedBatchCode(batchCode);
@@ -506,6 +529,57 @@ export default function ProcurementPage() {
                     {currency} {totalPurchase.toDecimalPlaces(0).toNumber().toLocaleString("en-NG")}
                   </strong>
                 </div>
+              </div>
+
+              {/* Cash-at-Hand Funding Source Toggle */}
+              <div
+                style={{
+                  border: `1px solid ${deductFromCashAtHand ? "var(--teal)" : "var(--line)"}`,
+                  background: deductFromCashAtHand ? "#f3fbf9" : "#faf9f6",
+                  borderRadius: 8,
+                  padding: "14px 16px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 14,
+                  flexWrap: "wrap",
+                }}
+              >
+                <label style={{ display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer", flex: "1 1 280px" }}>
+                  <input
+                    type="checkbox"
+                    checked={deductFromCashAtHand}
+                    onChange={(e) => setDeductFromCashAtHand(e.target.checked)}
+                    style={{ width: 17, height: 17, marginTop: 2, accentColor: "var(--teal)" }}
+                  />
+                  <div>
+                    <strong style={{ display: "block", fontSize: 13.5, color: "var(--ink)" }}>
+                      Deduct this purchase from Cash at Hand
+                    </strong>
+                    <span style={{ display: "block", fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                      {deductFromCashAtHand
+                        ? "Reinvesting store cash: this batch total will be deducted from your Cash at Hand in the Cashbook (without inflating OPEX)."
+                        : "External / fresh money: inventory & WAC will update, and your Cash at Hand balance will stay untouched."}
+                    </span>
+                  </div>
+                </label>
+
+                {deductFromCashAtHand && (
+                  <div style={{ minWidth: 150 }}>
+                    <label style={{ display: "block", fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>
+                      Paid via
+                    </label>
+                    <select
+                      value={cashPaymentMethod}
+                      onChange={(e) => setCashPaymentMethod(e.target.value as "CASH" | "TRANSFER" | "POS")}
+                      style={{ padding: "6px 10px", fontSize: 13 }}
+                    >
+                      <option value="CASH">Cash at Hand</option>
+                      <option value="TRANSFER">Bank Transfer</option>
+                      <option value="POS">POS / Card</option>
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
           )}

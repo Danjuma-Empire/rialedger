@@ -45,7 +45,8 @@ export function AppShell({
   actions?: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const { workspace, workspaces, workspaceId, profile, switchWorkspace, signOut } = useWorkspace();
+  const { workspace, workspaces, workspaceId, user, profile, switchWorkspace, signOut } = useWorkspace();
+  const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : "";
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
@@ -431,15 +432,17 @@ export function AppShell({
         >
           {!isCollapsed && (
             <Link
-              href="/onboarding"
+              href="/settings"
               style={{
                 display: "flex",
                 alignItems: "center",
                 gap: 10,
-                color: "#8d9d97",
+                color: pathname === "/settings" ? "#edf2eb" : "#8d9d97",
+                background: pathname === "/settings" ? "#244440" : "transparent",
+                borderRadius: 6,
                 textDecoration: "none",
                 fontSize: 13,
-                padding: "6px 8px",
+                padding: "7px 8px",
               }}
             >
               <Settings2 size={16} />
@@ -473,9 +476,18 @@ export function AppShell({
                 fontSize: 12,
                 fontWeight: 700,
                 flexShrink: 0,
+                overflow: "hidden",
               }}
             >
-              {avatarInitials}
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={profile?.full_name || "Profile"}
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                />
+              ) : (
+                avatarInitials
+              )}
             </div>
 
             {!isCollapsed && (

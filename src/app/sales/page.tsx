@@ -16,6 +16,7 @@ import {
   MessageCircle,
   Package,
   Plus,
+  Printer,
   ReceiptText,
   Search,
   Sparkles,
@@ -31,6 +32,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { AppShell } from "../../components/AppShell";
 import { DeleteOrderModal, EditOrderModal } from "../../components/OrderModals";
+import StandardReceipt from "../../components/StandardReceipt";
 import {
   ALL_DEFAULT_SUBCATEGORIES,
   INDUSTRY_CATEGORIES,
@@ -46,6 +48,7 @@ import {
   buildWhatsAppReceiptText,
   downloadReceiptPdf,
   openWhatsAppWithText,
+  printReceipt,
 } from "../../lib/receipts";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 import { useWorkspace } from "../../lib/workspace-context";
@@ -1079,30 +1082,13 @@ export default function SalesPage() {
             </p>
           </div>
 
-          {/* Receipt Financial Summary */}
-          <div style={{ background: "#edf7f4", padding: "16px 20px", borderRadius: 8, marginBottom: 20 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, fontSize: 13.5 }}>
-              <span>Customer:</span>
-              <strong>{savedReceipt.customerName || "Walk-in Buyer"}</strong>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, fontSize: 13.5 }}>
-              <span>Total billed:</span>
-              <strong>{currency} {savedReceipt.netTotalNaira.toLocaleString("en-NG")}</strong>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, fontSize: 13.5 }}>
-              <span>Amount collected:</span>
-              <strong>{currency} {savedReceipt.amountPaidNaira.toLocaleString("en-NG")}</strong>
-            </div>
-            {balanceDue > 0 && (
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, fontSize: 13.5, color: "var(--danger)" }}>
-                <span>Balance due (tracked in Debts):</span>
-                <strong>{currency} {balanceDue.toLocaleString("en-NG")}</strong>
-              </div>
-            )}
-            <div style={{ display: "flex", justifyContent: "space-between", color: "var(--teal-dark)", fontSize: 15, borderTop: "1px dashed #b9dfd4", paddingTop: 8, marginTop: 6 }}>
-              <span>Gross profit made:</span>
-              <strong>+{currency} {savedReceipt.netProfitNaira.toLocaleString("en-NG")} ({savedReceipt.marginPercent}%)</strong>
-            </div>
+          {/* Standard Receipt Preview */}
+          <StandardReceipt payload={savedReceipt} />
+
+          {/* Internal Profit Note */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#edf7f4", padding: "12px 16px", borderRadius: 8, marginBottom: 18, color: "var(--teal-dark)", fontSize: 13.5 }}>
+            <span>Internal Gross Profit Made:</span>
+            <strong>+{currency} {savedReceipt.netProfitNaira.toLocaleString("en-NG")} ({savedReceipt.marginPercent}%)</strong>
           </div>
 
           {/* Customer Receipt Share Actions (Feature 1) */}
@@ -1139,6 +1125,14 @@ export default function SalesPage() {
                 onClick={() => downloadReceiptPdf(savedReceipt)}
               >
                 <ArrowDownToLine size={15} /> Download PDF
+              </button>
+              <button
+                type="button"
+                className="outline-button"
+                style={{ background: "#fff" }}
+                onClick={() => printReceipt(savedReceipt)}
+              >
+                <Printer size={15} /> Print
               </button>
             </div>
           </div>
@@ -2321,28 +2315,7 @@ export default function SalesPage() {
                 </button>
               </div>
 
-              <div style={{ background: "#f7f5ef", border: "1px solid var(--line)", borderRadius: 8, padding: 14, marginBottom: 16 }}>
-                {payload.items.map((it, i) => (
-                  <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "5px 0", borderBottom: "1px dashed #e2ded3" }}>
-                    <span><strong>{it.quantity}×</strong> {it.name}</span>
-                    <strong>{currency} {Math.max(0, it.quantity * it.unitPriceNaira - (it.discountNaira || 0)).toLocaleString("en-NG")}</strong>
-                  </div>
-                ))}
-                <div style={{ display: "flex", justifyContent: "space-between", marginTop: 10, fontSize: 14 }}>
-                  <span>Total Amount</span>
-                  <strong>{currency} {payload.netTotalNaira.toLocaleString("en-NG")}</strong>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "var(--teal-dark)" }}>
-                  <span>Amount Paid</span>
-                  <strong>{currency} {payload.amountPaidNaira.toLocaleString("en-NG")}</strong>
-                </div>
-                {balance > 0 && (
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "var(--danger)" }}>
-                    <span>Balance Due</span>
-                    <strong>{currency} {balance.toLocaleString("en-NG")}</strong>
-                  </div>
-                )}
-              </div>
+              <StandardReceipt payload={payload} />
 
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                 <button
@@ -2371,6 +2344,13 @@ export default function SalesPage() {
                   onClick={() => downloadReceiptPdf(payload)}
                 >
                   <ArrowDownToLine size={15} /> PDF Slip
+                </button>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => printReceipt(payload)}
+                >
+                  <Printer size={15} /> Print
                 </button>
               </div>
             </div>

@@ -127,8 +127,11 @@ export async function middleware(request: NextRequest) {
     user = extractUserFromCookies(request.cookies.getAll());
   }
 
-  // Not authenticated → redirect to login
+  // Not authenticated → allow public landing page "/", redirect other routes to login
   if (!user) {
+    if (pathname === "/") {
+      return NextResponse.next();
+    }
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
