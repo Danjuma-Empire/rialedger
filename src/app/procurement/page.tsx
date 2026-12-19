@@ -101,7 +101,7 @@ export default function ProcurementPage() {
   const [logisticsNaira, setLogisticsNaira] = useState("0");
   const [mode, setMode] = useState<AllocationMode>("EQUAL_UNIT");
   const [deductFromCashAtHand, setDeductFromCashAtHand] = useState(true);
-  const [cashPaymentMethod, setCashPaymentMethod] = useState<"CASH" | "TRANSFER" | "POS">("CASH");
+  const [liquidCashKobo, setLiquidCashKobo] = useState<number | null>(null);
   const [lines, setLines] = useState<ProcLine[]>([{ itemId: "", quantity: "1", rawUnitCostNaira: "0" }]);
 
   useEffect(() => {
@@ -120,7 +120,7 @@ export default function ProcurementPage() {
       setLoading(false);
       return;
     }
-    const [{ data }, { data: batchRows }] = await Promise.all([
+    const [{ data }, { data: batchRows }, { data: cashRows }] = await Promise.all([
       client
         .from("catalog_items")
         .select("id, sku, name, category, stock_on_hand, weighted_avg_cost")
@@ -140,6 +140,11 @@ export default function ProcurementPage() {
         .order("purchase_date", { ascending: false })
         .order("created_at", { ascending: false })
         .limit(150),
+      client
+        .from("cashbook_entries")
+        .select("entry_type, amount")
+        .eq("workspace_id", workspaceId)
+        .eq("is_voided", false),
     ]);
 
     const prods = (data ?? []) as CatalogItem[];
@@ -148,6 +153,12 @@ export default function ProcurementPage() {
       setLines((prev) => (prev[0]?.itemId ? prev : [{ itemId: prods[0].id, quantity: "1", rawUnitCostNaira: "0" }]));
     }
     setBatches((batchRows ?? []) as unknown as ProcurementBatchRecord[]);
+    const totalLiquid = (cashRows ?? []).reduce((sum: number, row: { entry_type: string; amount: number }) => {
+      if (row.entry_type === "CAPITAL_IN" || row.entry_type === "OTHER_INCOME") return sum + Number(row.amount || 0);
+      if (row.entry_type === "OPEX" || row.entry_type === "OWNER_DRAWING") return sum - Number(row.amount || 0);
+      return sum;
+    }, 0);
+    setLiquidCashKobo(totalLiquid);
     setLoading(false);
   }, [workspaceId]);
 
@@ -282,22 +293,22 @@ export default function ProcurementPage() {
         .eq("id", l.itemId);
     }
 
-    // 4. Optional Cash-at-Hand deduction (when reinvesting business cash)
+    // 4. Optional Liquid Cash deduction (when reinvesting business balance)
     const totalBatchKobo = Math.round(totalPurchase.toNumber() * 100);
     if (deductFromCashAtHand && totalBatchKobo > 0) {
       const { error: cashError } = await client.from("cashbook_entries").insert({
         workspace_id: workspaceId,
-        entry_date: purchaseDate || new Date().toISOString().slice(0, 10),
+        entry_date: purchaseDate || getLocalIsoDate(),
         entry_type: "OWNER_DRAWING",
         category: `Stock Purchase (${batchCode})`,
         amount: totalBatchKobo,
-        payment_method: cashPaymentMethod,
+        payment_method: "LIQUID_CASH",
         notes: supplier.trim()
-          ? `Sourcing run from ${supplier.trim()} (deducted from cash at hand)`
-          : `Sourcing run ${batchCode} (deducted from cash at hand)`,
+          ? `Sourcing run from ${supplier.trim()} (deducted from liquid cash)`
+          : `Sourcing run ${batchCode} (deducted from liquid cash)`,
       });
       if (cashError) {
-        setError(`Stock updated, but failed to record cashbook deduction: ${cashError.message}`);
+        setError(`Stock updated, but failed to record liquid cash deduction: ${cashError.message}`);
         setIsSaving(false);
         return;
       }
@@ -739,7 +750,7 @@ export default function ProcurementPage() {
                 </div>
               </div>
 
-              {/* Cash-at-Hand Funding Source Toggle */}
+              {/* Liquid Cash Funding Source Toggle */}
               <div
                 style={{
                   border: `1px solid ${deductFromCashAtHand ? "var(--teal)" : "var(--line)"}`,
@@ -762,30 +773,30 @@ export default function ProcurementPage() {
                   />
                   <div>
                     <strong style={{ display: "block", fontSize: 13.5, color: "var(--ink)" }}>
-                      Deduct this purchase from Cash at Hand
+                      Deduct this purchase from Liquid Cash (Current Balance)
                     </strong>
                     <span style={{ display: "block", fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
                       {deductFromCashAtHand
-                        ? "Reinvesting store cash: this batch total will be deducted from your Cash at Hand in the Cashbook (without inflating OPEX)."
-                        : "External / fresh money: inventory & WAC will update, and your Cash at Hand balance will stay untouched."}
+                        ? "Reinvesting store balance: deducts once from your total Liquid Cash in the Cashbook (without inflating OPEX)."
+                        : "External / fresh money: inventory & WAC will update, and your Liquid Cash balance stays untouched."}
                     </span>
                   </div>
                 </label>
 
-                {deductFromCashAtHand && (
-                  <div style={{ minWidth: 150 }}>
-                    <label style={{ display: "block", fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>
-                      Paid via
-                    </label>
-                    <select
-                      value={cashPaymentMethod}
-                      onChange={(e) => setCashPaymentMethod(e.target.value as "CASH" | "TRANSFER" | "POS")}
-                      style={{ padding: "6px 10px", fontSize: 13 }}
-                    >
-                      <option value="CASH">Cash at Hand</option>
-                      <option value="TRANSFER">Bank Transfer</option>
-                      <option value="POS">POS / Card</option>
-                    </select>
+                {liquidCashKobo !== null && (
+                  <div style={{ textAlign: "right", fontSize: 12.5 }}>
+                    <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>
+                      Current Liquid Cash
+                    </span>
+                    <strong style={{ color: "var(--ink)" }}>
+                      {currency} {Math.round(liquidCashKobo / 100).toLocaleString("en-NG")}
+                    </strong>
+                    {deductFromCashAtHand && totalPurchase.greaterThan(0) && (
+                      <span style={{ display: "block", fontSize: 11.5, color: "var(--teal-dark)", marginTop: 2 }}>
+                        After batch: {currency}{" "}
+                        {Math.round(liquidCashKobo / 100 - totalPurchase.toNumber()).toLocaleString("en-NG")}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -798,38 +809,44 @@ export default function ProcurementPage() {
       {/* TAB 2: SOURCING HISTORY & BATCH LEDGER */}
       {activeTab === "HISTORY" && (
         <div style={{ display: "grid", gap: 18, maxWidth: 1080, margin: "0 auto" }}>
-          <div className="kpi-grid">
-            <article className="kpi-card">
-              <div className="kpi-top">
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14 }}>
+            <article className="panel" style={{ padding: "16px 18px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>
                 <span>Sourcing runs</span>
                 <Truck size={17} style={{ color: "var(--teal)" }} />
               </div>
-              <strong>{batches.length} batches</strong>
-              <p>Total stock-in postings recorded</p>
+              <strong style={{ fontSize: 22, display: "block", color: "var(--ink)" }}>{batches.length} batches</strong>
+              <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 0" }}>Total stock-in postings</p>
             </article>
-            <article className="kpi-card">
-              <div className="kpi-top">
+            <article className="panel" style={{ padding: "16px 18px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>
                 <span>Units restocked</span>
                 <Package size={17} style={{ color: "var(--teal)" }} />
               </div>
-              <strong>{batchSummary.totalUnits.toLocaleString("en-NG")} units</strong>
-              <p>Across all sourcing runs</p>
+              <strong style={{ fontSize: 22, display: "block", color: "var(--ink)" }}>
+                {batchSummary.totalUnits.toLocaleString("en-NG")} units
+              </strong>
+              <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 0" }}>Across all sourcing runs</p>
             </article>
-            <article className="kpi-card">
-              <div className="kpi-top">
+            <article className="panel" style={{ padding: "16px 18px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>
                 <span>Logistics spent</span>
                 <CalendarDays size={17} style={{ color: "#b45309" }} />
               </div>
-              <strong>{currency} {(batchSummary.totalLogisticsKobo / 100).toLocaleString("en-NG")}</strong>
-              <p>Allocated into landed unit costs</p>
+              <strong style={{ fontSize: 22, display: "block", color: "var(--ink)" }}>
+                {currency} {Math.round(batchSummary.totalLogisticsKobo / 100).toLocaleString("en-NG")}
+              </strong>
+              <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 0" }}>Allocated into landed costs</p>
             </article>
-            <article className="kpi-card">
-              <div className="kpi-top">
+            <article className="panel" style={{ padding: "16px 18px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, color: "var(--muted)", marginBottom: 6 }}>
                 <span>Total landed investment</span>
                 <CheckCircle2 size={17} style={{ color: "var(--teal)" }} />
               </div>
-              <strong>{currency} {(batchSummary.totalLandedKobo / 100).toLocaleString("en-NG")}</strong>
-              <p>Stock + logistics combined</p>
+              <strong style={{ fontSize: 22, display: "block", color: "var(--teal-dark)" }}>
+                {currency} {Math.round(batchSummary.totalLandedKobo / 100).toLocaleString("en-NG")}
+              </strong>
+              <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 0" }}>Stock + logistics combined</p>
             </article>
           </div>
 
