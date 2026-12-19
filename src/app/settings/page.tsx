@@ -18,15 +18,19 @@ import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 import { useWorkspace } from "../../lib/workspace-context";
 
 const INDUSTRY_OPTIONS = [
-  "Fashion & Luxury",
-  "Electronics & Gadgets",
-  "Grocery & Food",
-  "Health & Beauty",
-  "Home & Living",
-  "General Retail",
-  "Wholesale & Distribution",
-  "Services & Consulting",
+  { value: "FASHION_LUXURY", label: "Fashion & Luxury" },
+  { value: "GROCERY", label: "Supermarket & Grocery" },
+  { value: "ELECTRONICS", label: "Electronics & Gadgets" },
+  { value: "BEAUTY", label: "Beauty & Cosmetics" },
+  { value: "PHARMACY", label: "Pharmacy & Healthcare" },
+  { value: "GENERAL", label: "General Retail & Trading" },
+  { value: "WHOLESALE", label: "Wholesale & Distribution" },
+  { value: "SERVICES", label: "Services & Consulting" },
 ];
+
+function formatIndustryLabel(code: string): string {
+  return INDUSTRY_OPTIONS.find((o) => o.value === code)?.label || code;
+}
 
 const CURRENCY_OPTIONS = [
   { code: "NGN", label: "NGN — Nigerian Naira (₦)" },
@@ -68,7 +72,7 @@ export default function WorkspaceSettingsPage() {
 
   // Business form state
   const [businessName, setBusinessName] = useState("");
-  const [industryCategory, setIndustryCategory] = useState("Fashion & Luxury");
+  const [industryCategory, setIndustryCategory] = useState("FASHION_LUXURY");
   const [currencyCode, setCurrencyCode] = useState("NGN");
   const [savingWorkspace, setSavingWorkspace] = useState(false);
   const [workspaceMsg, setWorkspaceMsg] = useState<string | null>(null);
@@ -85,7 +89,7 @@ export default function WorkspaceSettingsPage() {
   useEffect(() => {
     if (workspace) {
       setBusinessName(workspace.business_name || "");
-      setIndustryCategory(workspace.industry_category || "Fashion & Luxury");
+      setIndustryCategory(workspace.industry_category || "FASHION_LUXURY");
       setCurrencyCode(workspace.currency_code || "NGN");
     }
   }, [workspace]);
@@ -191,6 +195,14 @@ export default function WorkspaceSettingsPage() {
     if (authError) {
       setProfileErr(authError.message);
     } else {
+      if (typeof window !== "undefined") {
+        if (avatarUrl) {
+          localStorage.setItem(`ria-avatar-${user.id}`, avatarUrl);
+        } else {
+          localStorage.removeItem(`ria-avatar-${user.id}`);
+        }
+        window.dispatchEvent(new Event("ria-avatar-updated"));
+      }
       await refreshWorkspaces();
       setProfileMsg("Profile & photo updated.");
     }
@@ -249,11 +261,11 @@ export default function WorkspaceSettingsPage() {
               </label>
               <select value={industryCategory} onChange={(e) => setIndustryCategory(e.target.value)}>
                 {INDUSTRY_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
-                {!INDUSTRY_OPTIONS.includes(industryCategory) && industryCategory && (
+                {!INDUSTRY_OPTIONS.some((o) => o.value === industryCategory) && industryCategory && (
                   <option value={industryCategory}>{industryCategory}</option>
                 )}
               </select>
@@ -434,7 +446,7 @@ export default function WorkspaceSettingsPage() {
                     {w.business_name}
                   </div>
                   <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                    {w.industry_category} · {w.currency_code}
+                    {formatIndustryLabel(w.industry_category)} · {w.currency_code}
                   </div>
                 </div>
                 {isActive ? (

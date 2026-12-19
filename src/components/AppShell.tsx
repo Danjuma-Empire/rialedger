@@ -46,7 +46,21 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const { workspace, workspaces, workspaceId, user, profile, switchWorkspace, signOut } = useWorkspace();
-  const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : "";
+  const [localAvatar, setLocalAvatar] = useState("");
+
+  useEffect(() => {
+    if (!user?.id || typeof window === "undefined") return;
+    const syncAvatar = () => {
+      setLocalAvatar(localStorage.getItem(`ria-avatar-${user.id}`) || "");
+    };
+    syncAvatar();
+    window.addEventListener("ria-avatar-updated", syncAvatar);
+    return () => window.removeEventListener("ria-avatar-updated", syncAvatar);
+  }, [user?.id]);
+
+  const avatarUrl =
+    localAvatar ||
+    (typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : "");
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);

@@ -169,6 +169,17 @@ export default function InventoryPage() {
   }
 
   // ── Open modal in EDIT mode (pre-fill with item data) ──
+  async function quickAdjustStock(item: InventoryItem, delta: number) {
+    if (!workspaceId) return;
+    const nextStock = Math.max(0, Number(item.stock_on_hand || 0) + delta);
+    if (nextStock === Number(item.stock_on_hand)) return;
+
+    setInventory((prev) => prev.map((it) => (it.id === item.id ? { ...it, stock_on_hand: nextStock } : it)));
+    const client = getSupabaseBrowserClient();
+    if (!client) return;
+    await client.from("catalog_items").update({ stock_on_hand: nextStock }).eq("id", item.id).eq("workspace_id", workspaceId);
+  }
+
   function openEditModal(item: InventoryItem) {
     setEditItemId(item.id);
     setName(item.name);
@@ -800,9 +811,52 @@ export default function InventoryPage() {
                         </span>
                       </td>
                       <td>
-                        <strong style={{ fontSize: 15 }}>{item.stock_on_hand}</strong>
+                        <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => void quickAdjustStock(item, -1)}
+                            disabled={Number(item.stock_on_hand) <= 0}
+                            title="Decrease stock by 1"
+                            style={{
+                              width: 22,
+                              height: 22,
+                              borderRadius: 4,
+                              border: "1px solid var(--line)",
+                              background: "#faf9f6",
+                              cursor: Number(item.stock_on_hand) <= 0 ? "not-allowed" : "pointer",
+                              fontWeight: 700,
+                              fontSize: 13,
+                              lineHeight: 1,
+                              color: "var(--ink)",
+                            }}
+                          >
+                            −
+                          </button>
+                          <strong style={{ fontSize: 15, minWidth: 22, textAlign: "center" }}>
+                            {item.stock_on_hand}
+                          </strong>
+                          <button
+                            type="button"
+                            onClick={() => void quickAdjustStock(item, 1)}
+                            title="Increase stock by 1"
+                            style={{
+                              width: 22,
+                              height: 22,
+                              borderRadius: 4,
+                              border: "1px solid var(--line)",
+                              background: "#faf9f6",
+                              cursor: "pointer",
+                              fontWeight: 700,
+                              fontSize: 13,
+                              lineHeight: 1,
+                              color: "var(--teal-dark)",
+                            }}
+                          >
+                            +
+                          </button>
+                        </div>
                         {isLow && (
-                          <small style={{ color: "#aa7417", display: "block", fontSize: 11 }}>
+                          <small style={{ color: "#aa7417", display: "block", fontSize: 11, marginTop: 2 }}>
                             Reorder alert (≤ {item.reorder_level})
                           </small>
                         )}

@@ -12,6 +12,7 @@ import {
   Package,
   Plus,
   ReceiptText,
+  Target,
   TrendingUp,
   WalletCards,
 } from "lucide-react";
@@ -155,6 +156,20 @@ export default function WorkspaceOverviewContent() {
   const [chartView, setChartView] = useState<ChartView>("monthly");
   const [chartStyle, setChartStyle] = useState<ChartStyle>("bar");
 
+  // Monthly Revenue Goal State (persisted per workspace in localStorage)
+  const [monthlyGoalNaira, setMonthlyGoalNaira] = useState<number>(500000);
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [goalInput, setGoalInput] = useState("500000");
+
+  useEffect(() => {
+    if (!activeId || typeof window === "undefined") return;
+    const saved = Number(localStorage.getItem(`ria-monthly-goal-${activeId}`) || 0);
+    if (saved > 0) {
+      setMonthlyGoalNaira(saved);
+      setGoalInput(String(saved));
+    }
+  }, [activeId]);
+
   useEffect(() => {
     const h = new Date().getHours();
     if (h < 12) setGreeting("Good morning");
@@ -228,6 +243,27 @@ export default function WorkspaceOverviewContent() {
     if (period === "THIS_MONTH") return `${todayIso.slice(0, 7)}-01`;
     return "";
   }, [period, todayIso]);
+
+  const thisMonthRevenueNaira = useMemo(() => {
+    if (!todayIso) return 0;
+    const monthPrefix = todayIso.slice(0, 7);
+    const kobo = orders
+      .filter((o) => o.sale_date.slice(0, 7) === monthPrefix)
+      .reduce((s, o) => s + Number(o.net_total || 0), 0);
+    return kobo / 100;
+  }, [orders, todayIso]);
+
+  const goalPct = monthlyGoalNaira > 0 ? Math.min(100, Math.round((thisMonthRevenueNaira / monthlyGoalNaira) * 100)) : 0;
+
+  function handleSaveGoal(e: React.FormEvent) {
+    e.preventDefault();
+    const val = Number(goalInput.replace(/[^0-9.]/g, ""));
+    if (val > 0 && activeId && typeof window !== "undefined") {
+      setMonthlyGoalNaira(val);
+      localStorage.setItem(`ria-monthly-goal-${activeId}`, String(val));
+    }
+    setEditingGoal(false);
+  }
 
   // Filtered Orders & Cashbook for Selected Period
   const periodOrders = useMemo(() => {
@@ -648,6 +684,64 @@ export default function WorkspaceOverviewContent() {
             )}
           </div>
         </article>
+      </section>
+
+      {/* Monthly Revenue Target Progress Card */}
+      <section className="panel" style={{ padding: "16px 22px", marginBottom: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ width: 34, height: 34, borderRadius: 8, background: "#edf7f4", color: "var(--teal)", display: "grid", placeItems: "center" }}>
+              <Target size={18} />
+            </div>
+            <div>
+              <strong style={{ fontSize: 14.5, display: "block" }}>
+                This Month&apos;s Revenue Goal ({todayIso ? todayIso.slice(0, 7) : "Current Month"})
+              </strong>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                {currency} {Math.round(thisMonthRevenueNaira).toLocaleString("en-NG")} of {currency}{" "}
+                {Math.round(monthlyGoalNaira).toLocaleString("en-NG")} ({goalPct}%)
+                {thisMonthRevenueNaira >= monthlyGoalNaira
+                  ? ` · Target achieved! (+${currency} ${Math.round(thisMonthRevenueNaira - monthlyGoalNaira).toLocaleString("en-NG")})`
+                  : ` · ${currency} ${Math.round(monthlyGoalNaira - thisMonthRevenueNaira).toLocaleString("en-NG")} remaining`}
+              </span>
+            </div>
+          </div>
+
+          {editingGoal ? (
+            <form onSubmit={handleSaveGoal} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <input
+                type="number"
+                min="1"
+                value={goalInput}
+                onChange={(e) => setGoalInput(e.target.value)}
+                style={{ width: 130, padding: "5px 10px", fontSize: 13 }}
+                autoFocus
+              />
+              <button type="submit" className="primary-button" style={{ padding: "6px 12px", fontSize: 12 }}>
+                Save
+              </button>
+              <button type="button" className="outline-button" style={{ padding: "6px 10px", fontSize: 12 }} onClick={() => setEditingGoal(false)}>
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <button type="button" className="outline-button" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setEditingGoal(true)}>
+              Edit goal
+            </button>
+          )}
+        </div>
+
+        <div style={{ width: "100%", height: 9, background: "#ece8de", borderRadius: 999, overflow: "hidden" }}>
+          <div
+            style={{
+              width: `${goalPct}%`,
+              height: "100%",
+              background: goalPct >= 100 ? "#16a34a" : "var(--teal)",
+              borderRadius: 999,
+              transition: "width 0.35s ease",
+            }}
+          />
+        </div>
       </section>
 
       {/* Interactive Multi-Chart Suite & Investor Snapshot */}

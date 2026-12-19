@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   CircleDollarSign,
   Edit3,
+  FileSpreadsheet,
   LoaderCircle,
   Plus,
   Search,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import React, { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import * as XLSX from "xlsx";
 import { AppShell } from "../../components/AppShell";
 import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 import { useWorkspace } from "../../lib/workspace-context";
@@ -222,6 +224,22 @@ export default function CashbookPage() {
       await loadEntries();
     }
     setDeleteBusy(false);
+  }
+
+  function exportCashbookExcel() {
+    const rows = filteredEntries.map((e) => ({
+      Date: e.entry_date,
+      Description: e.category,
+      Type: typeLabels[e.entry_type],
+      Method: e.payment_method.replace(/_/g, " "),
+      Amount: (e.entry_type === "CAPITAL_IN" || e.entry_type === "OTHER_INCOME" ? 1 : -1) * (e.amount / 100),
+      Currency: currency,
+      Notes: e.notes || "",
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Cashbook");
+    XLSX.writeFile(wb, `RIA-Cashbook-${getLocalIsoDate()}.xlsx`);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -580,6 +598,15 @@ export default function CashbookPage() {
               <option value="OWNER_DRAWING">Owner drawings</option>
               <option value="OTHER_INCOME">Other income</option>
             </select>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={exportCashbookExcel}
+              disabled={filteredEntries.length === 0}
+              style={{ fontSize: 12.5 }}
+            >
+              <FileSpreadsheet size={14} /> Export Excel
+            </button>
           </div>
         </div>
 
