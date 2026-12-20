@@ -1,14 +1,19 @@
 "use client";
 
 import {
+  Activity,
+  AlertTriangle,
   ArrowUpRight,
   BarChart3,
   CalendarDays,
+  Check,
   CircleDollarSign,
+  Copy,
   CreditCard,
   FileDown,
   Flame,
   LineChart as LineChartIcon,
+  MessageCircle,
   Package,
   Plus,
   ReceiptText,
@@ -42,6 +47,17 @@ interface InventoryValRow {
   units: number;
   inventory_value: number;
   estimated_margin_percent: number;
+}
+
+interface CatalogHealthRow {
+  id: string;
+  sku: string;
+  name: string;
+  category: string;
+  stock_on_hand: number;
+  reorder_level: number;
+  weighted_avg_cost: number;
+  selling_price: number;
 }
 
 interface OrderLineRaw {
@@ -145,7 +161,9 @@ export default function WorkspaceOverviewContent() {
   const [orders, setOrders] = useState<FullOrderRow[]>([]);
   const [cashEntries, setCashEntries] = useState<CashbookEntry[]>([]);
   const [inventory, setInventory] = useState<InventoryValRow[]>([]);
+  const [catalogItems, setCatalogItems] = useState<CatalogHealthRow[]>([]);
   const [inventoryTotal, setInventoryTotal] = useState(0);
+  const [copiedSummary, setCopiedSummary] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [greeting, setGreeting] = useState("Good day");
@@ -192,7 +210,7 @@ export default function WorkspaceOverviewContent() {
       return;
     }
 
-    const [{ data: invData }, { data: ordersData, error: ordErr }, { data: cashData, error: cashErr }] =
+    const [{ data: invData }, { data: ordersData, error: ordErr }, { data: cashData, error: cashErr }, { data: catItemsData }] =
       await Promise.all([
         client.rpc("get_workspace_inventory_valuation", { target_workspace: activeId }),
         client
@@ -214,6 +232,11 @@ export default function WorkspaceOverviewContent() {
           .eq("workspace_id", activeId)
           .eq("is_voided", false)
           .order("entry_date", { ascending: false }),
+        client
+          .from("catalog_items")
+          .select("id, sku, name, category, stock_on_hand, reorder_level, weighted_avg_cost, selling_price")
+          .eq("workspace_id", activeId)
+          .eq("is_active", true),
       ]);
 
     if (ordErr) setError(ordErr.message);
@@ -226,6 +249,7 @@ export default function WorkspaceOverviewContent() {
     }
     if (ordersData) setOrders(ordersData as unknown as FullOrderRow[]);
     if (cashData) setCashEntries(cashData as CashbookEntry[]);
+    if (catItemsData) setCatalogItems(catItemsData as CatalogHealthRow[]);
 
     setLoading(false);
   }, [activeId]);
@@ -540,6 +564,114 @@ export default function WorkspaceOverviewContent() {
   const recentCash = useMemo(() => cashEntries.slice(0, 5), [cashEntries]);
   const firstName = profile?.full_name?.split(" ")[0] || "there";
 
+  // Product-by-Product Profitability Matrix (for selected period)
+  const productProfitMatrix = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        sku: string;
+        unitsSold: number;
+        revenueKobo: number;
+        cogsKobo: number;
+        profitKobo: number;
+        stockLeft: number;
+      }
+    >();
+    const catMap = new Map(catalogItems.map((c) => [c.id, c]));
+
+    for (const o of periodOrders) {
+      for (const it of o.sales_order_items || []) {
+        const itemMeta = Array.isArray(it.catalog_items) ? it.catalog_items[0] : it.catalog_items;
+        const key = it.item_id || itemMeta?.name || "unknown";
+        const qty = Number(it.quantity || 0);
+        const lineRev = qty * (Number(it.unit_list_price || 0) - Number(it.unit_discount || 0));
+        const lineCogs = qty * Number(it.unit_cogs_snapshot || 0);
+        const cat = catMap.get(it.item_id);
+        const cur = map.get(key) || {
+          id: key,
+          name: itemMeta?.name || cat?.name || "Product",
+          sku: itemMeta?.sku || cat?.sku || "",
+          unitsSold: 0,
+          revenueKobo: 0,
+          cogsKobo: 0,
+          profitKobo: 0,
+          stockLeft: Number(cat?.stock_on_hand || 0),
+        };
+        cur.unitsSold += qty;
+        cur.revenueKobo += lineRev;
+        cur.cogsKobo += lineCogs;
+        cur.profitKobo += lineRev - lineCogs;
+        map.set(key, cur);
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.profitKobo - a.profitKobo);
+  }, [periodOrders, catalogItems]);
+
+  // Slow / Dead-Stock Watchlist (in stock, 0 sold in selected period)
+  const slowStockInfo = useMemo(() => {
+    const soldIds = new Set(productProfitMatrix.map((p) => p.id));
+    const slowItems = catalogItems
+      .filter((c) => Number(c.stock_on_hand || 0) > 0 && !soldIds.has(c.id))
+      .map((c) => ({
+        ...c,
+        tiedUpKobo: Number(c.stock_on_hand || 0) * Number(c.weighted_avg_cost || 0),
+      }))
+      .sort((a, b) => b.tiedUpKobo - a.tiedUpKobo);
+    const totalTiedKobo = slowItems.reduce((s, c) => s + c.tiedUpKobo, 0);
+    return { slowItems, totalTiedKobo };
+  }, [catalogItems, productProfitMatrix]);
+
+  const stockHealthCounts = useMemo(() => {
+    let low = 0;
+    let out = 0;
+    for (const c of catalogItems) {
+      const qty = Number(c.stock_on_hand || 0);
+      if (qty === 0) out += 1;
+      else if (qty <= Number(c.reorder_level || 0)) low += 1;
+    }
+    return { low, out, total: catalogItems.length };
+  }, [catalogItems]);
+
+  // Business Health Score (0-100)
+  const healthMetrics = useMemo(() => {
+    const marginPts = Math.min(30, Math.max(0, Math.round((pnl.netMarginPercent / 35) * 30)));
+    const debtRatio = pnl.netRevenue > 0 ? totalReceivables / pnl.netRevenue : 0;
+    const liquidityPts = Math.min(25, Math.max(0, Math.round((1 - Math.min(1, debtRatio * 2)) * 25)));
+    const healthyRatio =
+      stockHealthCounts.total > 0
+        ? (stockHealthCounts.total - stockHealthCounts.out - stockHealthCounts.low * 0.5) / stockHealthCounts.total
+        : 1;
+    const stockPts = Math.min(25, Math.max(0, Math.round(healthyRatio * 25)));
+    const goalPts = Math.min(20, Math.max(0, Math.round((goalPct / 100) * 20)));
+    const score = Math.min(100, marginPts + liquidityPts + stockPts + goalPts);
+    const label = score >= 80 ? "Strong" : score >= 55 ? "Healthy" : "Needs Attention";
+    const color = score >= 80 ? "#0f766e" : score >= 55 ? "#b45309" : "#b91c1c";
+    return { score, label, color, marginPts, liquidityPts, stockPts, goalPts };
+  }, [pnl.netMarginPercent, pnl.netRevenue, totalReceivables, stockHealthCounts, goalPct]);
+
+  function buildExecutiveSummaryText() {
+    const biz = workspace?.business_name || "My Business";
+    return [
+      `📊 *${biz.toUpperCase()} — Business Snapshot* (${periodLabel})`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `• Net Revenue: ${formatNaira(pnl.netRevenue, currency)}`,
+      `• True Net Profit: ${formatNaira(pnl.netProfit, currency)} (${pnl.netMarginPercent.toFixed(1)}% margin)`,
+      `• Units Sold: ${pnl.unitsSold} across ${pnl.orderCount} orders`,
+      `• Liquid Cash: ${formatNaira(cashPosition, currency)}`,
+      `• Customer Receivables: ${formatNaira(totalReceivables, currency)}`,
+      `• Inventory Valuation: ${formatNaira(inventoryTotal, currency)}`,
+      `• Business Health Score: ${healthMetrics.score}/100 (${healthMetrics.label})`,
+      productProfitMatrix[0]
+        ? `🏆 Top Earner: ${productProfitMatrix[0].name} (+${formatNaira(productProfitMatrix[0].profitKobo, currency)})`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
   const periodLabel =
     period === "ALL"
       ? "All time"
@@ -560,6 +692,28 @@ export default function WorkspaceOverviewContent() {
       pageKicker={workspace?.business_name ? `${workspace.business_name} · Overview` : "Workspace Overview"}
       actions={
         <>
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => {
+              navigator.clipboard.writeText(buildExecutiveSummaryText());
+              setCopiedSummary(true);
+              setTimeout(() => setCopiedSummary(false), 2500);
+            }}
+          >
+            {copiedSummary ? <Check size={15} style={{ color: "var(--teal)" }} /> : <Copy size={15} />}
+            {copiedSummary ? "Copied!" : "Copy summary"}
+          </button>
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => {
+              const url = `https://wa.me/?text=${encodeURIComponent(buildExecutiveSummaryText())}`;
+              window.open(url, "_blank", "noopener,noreferrer");
+            }}
+          >
+            <MessageCircle size={15} /> Share WhatsApp
+          </button>
           <Link className="outline-button" href="/cashbook">
             <WalletCards size={15} /> Log expense
           </Link>
@@ -741,6 +895,104 @@ export default function WorkspaceOverviewContent() {
               transition: "width 0.35s ease",
             }}
           />
+        </div>
+      </section>
+
+      {/* Business Health Score & Actionable Insights */}
+      <section className="panel" style={{ padding: "18px 22px", marginBottom: 20 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 0.9fr) 1.5fr", gap: 20, alignItems: "center" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+            <div
+              style={{
+                width: 68,
+                height: 68,
+                borderRadius: "50%",
+                background: "#faf9f6",
+                border: `4px solid ${healthMetrics.color}`,
+                display: "grid",
+                placeItems: "center",
+                flexShrink: 0,
+              }}
+            >
+              <div style={{ textAlign: "center", lineHeight: 1 }}>
+                <strong style={{ fontSize: 20, color: healthMetrics.color, display: "block" }}>
+                  {healthMetrics.score}
+                </strong>
+                <span style={{ fontSize: 9.5, color: "var(--muted)", fontWeight: 700 }}>/ 100</span>
+              </div>
+            </div>
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <Activity size={15} style={{ color: healthMetrics.color }} />
+                <strong style={{ fontSize: 15 }}>Business Health: {healthMetrics.label}</strong>
+              </div>
+              <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 0" }}>
+                Margin {healthMetrics.marginPts}/30 · Cash {healthMetrics.liquidityPts}/25 · Stock {healthMetrics.stockPts}/25 · Goal {healthMetrics.goalPts}/20
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            {stockHealthCounts.out + stockHealthCounts.low > 0 && (
+              <Link
+                href="/inventory"
+                style={{
+                  flex: "1 1 180px",
+                  textDecoration: "none",
+                  background: "#fffbeb",
+                  border: "1px solid #fde68a",
+                  borderRadius: 8,
+                  padding: "10px 12px",
+                  color: "#92400e",
+                  fontSize: 12.5,
+                }}
+              >
+                <strong style={{ display: "block" }}>
+                  <AlertTriangle size={13} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />
+                  {stockHealthCounts.out} out · {stockHealthCounts.low} low stock
+                </strong>
+                <span>Tap to review reorder sheet →</span>
+              </Link>
+            )}
+            {totalReceivables > 0 && (
+              <Link
+                href="/sales?tab=debts"
+                style={{
+                  flex: "1 1 180px",
+                  textDecoration: "none",
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  borderRadius: 8,
+                  padding: "10px 12px",
+                  color: "#991b1b",
+                  fontSize: 12.5,
+                }}
+              >
+                <strong style={{ display: "block" }}>
+                  {formatNaira(totalReceivables, currency)} owed by buyers
+                </strong>
+                <span>Collect balances &amp; send reminders →</span>
+              </Link>
+            )}
+            {slowStockInfo.slowItems.length > 0 && (
+              <div
+                style={{
+                  flex: "1 1 180px",
+                  background: "#f3f1ea",
+                  border: "1px solid var(--line)",
+                  borderRadius: 8,
+                  padding: "10px 12px",
+                  color: "var(--ink)",
+                  fontSize: 12.5,
+                }}
+              >
+                <strong style={{ display: "block" }}>
+                  {slowStockInfo.slowItems.length} slow items ({formatNaira(slowStockInfo.totalTiedKobo, currency)})
+                </strong>
+                <span style={{ color: "var(--muted)" }}>Capital tied up with 0 sales ({periodLabel})</span>
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
@@ -1069,6 +1321,110 @@ export default function WorkspaceOverviewContent() {
                   <span className={`margin-pill ${Number(row.estimated_margin_percent) > 20 ? "good" : "low"}`}>
                     {Number(row.estimated_margin_percent).toFixed(1)}% margin
                   </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+      </div>
+
+      {/* Product Profitability Matrix & Slow/Tied-Up Stock */}
+      <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 20, marginTop: 20 }}>
+        <article className="panel" style={{ padding: 22 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+            <div>
+              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Product Profitability Matrix</h3>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>
+                Exact revenue, COGS, and profit contributed per product ({periodLabel})
+              </p>
+            </div>
+            <Link href="/sales?tab=velocity" style={{ fontSize: 12, color: "var(--teal)", fontWeight: 600, textDecoration: "none" }}>
+              Velocity view →
+            </Link>
+          </div>
+
+          {productProfitMatrix.length === 0 ? (
+            <div className="empty-panel compact">
+              <BarChart3 size={22} style={{ color: "var(--teal)" }} />
+              <strong>No product sales in this period</strong>
+            </div>
+          ) : (
+            <div className="table-wrapper">
+              <table className="app-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Sold</th>
+                    <th>Revenue</th>
+                    <th>Net Profit</th>
+                    <th>Margin</th>
+                    <th>Stock</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {productProfitMatrix.slice(0, 10).map((p) => {
+                    const m = p.revenueKobo > 0 ? ((p.profitKobo / p.revenueKobo) * 100).toFixed(1) : "0.0";
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <strong style={{ fontSize: 13 }}>{p.name}</strong>
+                          {p.sku && <span style={{ display: "block", fontSize: 11, color: "var(--muted)" }}>{p.sku}</span>}
+                        </td>
+                        <td>{p.unitsSold}</td>
+                        <td>{formatNaira(p.revenueKobo, currency)}</td>
+                        <td style={{ color: p.profitKobo >= 0 ? "var(--teal-dark)" : "var(--danger)", fontWeight: 700 }}>
+                          {formatNaira(p.profitKobo, currency)}
+                        </td>
+                        <td>{m}%</td>
+                        <td>{p.stockLeft}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </article>
+
+        <article className="panel" style={{ padding: 22 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+            <div>
+              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Slow &amp; Tied-Up Stock</h3>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>
+                In-stock items with 0 sales ({periodLabel}) · {formatNaira(slowStockInfo.totalTiedKobo, currency)} tied up
+              </p>
+            </div>
+          </div>
+
+          {slowStockInfo.slowItems.length === 0 ? (
+            <div className="empty-panel compact">
+              <Check size={22} style={{ color: "var(--teal)" }} />
+              <strong>Every in-stock product is moving!</strong>
+              <span>Zero stagnant capital in this period.</span>
+            </div>
+          ) : (
+            <div style={{ display: "grid", gap: 8 }}>
+              {slowStockInfo.slowItems.slice(0, 8).map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    padding: "10px 12px",
+                    background: "#faf9f6",
+                    border: "1px solid var(--line)",
+                    borderRadius: 8,
+                    fontSize: 13,
+                  }}
+                >
+                  <div>
+                    <strong style={{ display: "block" }}>{item.name}</strong>
+                    <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                      {item.sku} · {item.stock_on_hand} units left
+                    </span>
+                  </div>
+                  <strong style={{ color: "#b45309" }}>{formatNaira(item.tiedUpKobo, currency)}</strong>
                 </div>
               ))}
             </div>

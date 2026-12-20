@@ -309,6 +309,22 @@ export default function CashbookPage() {
 
   const netCashFlow = capitalIn + otherIncome - opexTotal - drawings;
 
+  const opexBreakdown = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of entries) {
+      if (e.entry_type !== "OPEX") continue;
+      map.set(e.category, (map.get(e.category) || 0) + Number(e.amount || 0));
+    }
+    return Array.from(map.entries())
+      .map(([cat, amount]) => ({
+        category: cat,
+        amount,
+        pct: opexTotal > 0 ? Math.round((amount / opexTotal) * 100) : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 8);
+  }, [entries, opexTotal]);
+
   return (
     <AppShell
       pageTitle="Cashbook & Liquidity"
@@ -554,6 +570,35 @@ export default function CashbookPage() {
               </button>
             </div>
           </form>
+        </section>
+      )}
+
+      {/* Operating Expense Breakdown */}
+      {opexBreakdown.length > 0 && (
+        <section className="panel" style={{ padding: "18px 22px", marginBottom: 20 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
+            <div>
+              <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Operating Expense Breakdown</h3>
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>
+                Where your OPEX is going ({formatNaira(opexTotal, currency)} total)
+              </p>
+            </div>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
+            {opexBreakdown.map((item) => (
+              <div key={item.category} style={{ background: "#faf9f6", border: "1px solid var(--line)", borderRadius: 8, padding: "10px 14px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}>
+                  <strong>{item.category}</strong>
+                  <span style={{ color: "var(--danger)", fontWeight: 700 }}>
+                    {formatNaira(item.amount, currency)} ({item.pct}%)
+                  </span>
+                </div>
+                <div style={{ width: "100%", height: 6, background: "#ece8de", borderRadius: 999, overflow: "hidden" }}>
+                  <div style={{ width: `${item.pct}%`, height: "100%", background: "#b91c1c", borderRadius: 999 }} />
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
       )}
 
