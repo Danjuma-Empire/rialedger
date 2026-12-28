@@ -198,7 +198,7 @@ export default function LoginPage() {
             </label>
 
             <div className="login-options" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-              <label className="remember" style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13.5, margin: 0 }}>
+              <label className="remember" style={{ display: "inline-flex", flexDirection: "row", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13, margin: 0 }}>
                 <input
                   type="checkbox"
                   style={{ width: 16, height: 16, margin: 0, accentColor: "var(--teal)", flexShrink: 0 }}
