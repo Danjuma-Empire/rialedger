@@ -19,7 +19,6 @@ import { useWorkspace } from "../../lib/workspace-context";
 interface BusinessRow {
   id: string;
   name: string;
-  owner: string;
   industry: string;
   orders: string;
   joined: string;
@@ -51,68 +50,35 @@ export default function AdminPage() {
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
+    setError("");
     const client = getSupabaseBrowserClient();
     if (!client) {
+      setError("Supabase is not configured in the frontend environment.");
       setLoading(false);
       return;
     }
 
     try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:4000";
-      const res = await fetch(`${backendUrl}/api/admin/overview`, {
-        headers: { "x-platform-role": "SUPER_ADMIN" },
-      });
-
-      if (res.ok) {
-        const json = await res.json();
-        setMetrics(json.metrics);
-        setBusinesses(json.businesses || []);
-        setLoading(false);
-        return;
+      const { data: { session } } = await client.auth.getSession();
+      if (!session?.access_token) {
+        throw new Error("A signed-in session is required to load platform administration.");
       }
-    } catch {
-      // Backend service not reachable directly, query Supabase
+      const res = await fetch("/api/admin/overview", {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `Platform request failed (${res.status}).`);
+      }
+      const json = await res.json();
+      setMetrics(json.metrics);
+      setBusinesses(json.businesses || []);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Unable to load platform administration.");
+    } finally {
+      setLoading(false);
     }
-
-    const [{ count: userCount }, { count: wsCount }, { count: orderCount }, { data: wsRows }] =
-      await Promise.all([
-        client.from("profiles").select("*", { count: "exact", head: true }),
-        client.from("workspaces").select("*", { count: "exact", head: true }),
-        client.from("sales_orders").select("*", { count: "exact", head: true }),
-        client
-          .from("workspaces")
-          .select("id, business_name, industry_category, is_active, created_at, profiles:owner_id(full_name, email)")
-          .order("created_at", { ascending: false })
-          .limit(50),
-      ]);
-
-    interface RawWs {
-      id: string;
-      business_name: string;
-      industry_category: string;
-      is_active: boolean;
-      created_at: string;
-      profiles?: { full_name?: string; email?: string } | null;
-    }
-
-    const rows: BusinessRow[] = ((wsRows || []) as unknown as RawWs[]).map((w) => ({
-      id: w.id,
-      name: w.business_name,
-      owner: w.profiles?.full_name || w.profiles?.email || "Owner",
-      industry: (w.industry_category || "").replace("_", " "),
-      orders: "—",
-      joined: w.created_at ? w.created_at.slice(0, 10) : "—",
-      status: w.is_active ? "Active" : "Suspended",
-    }));
-
-    setMetrics({
-      registeredUsers: userCount || 0,
-      activeBusinesses: wsCount || 0,
-      transactionsLogged: orderCount || 0,
-      systemHealth: "Connected",
-    });
-    setBusinesses(rows);
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -129,7 +95,6 @@ export default function AdminPage() {
     return businesses.filter(
       (b) =>
         b.name.toLowerCase().includes(q) ||
-        b.owner.toLowerCase().includes(q) ||
         b.industry.toLowerCase().includes(q)
     );
   }, [businesses, search]);
@@ -163,6 +128,15 @@ export default function AdminPage() {
         </div>
       }
     >
+      {error && (
+        <div className="panel" role="alert" style={{ color: "var(--danger)", padding: 14, marginBottom: 16 }}>
+          {error}
+          <button type="button" className="primary-button" onClick={() => void loadAdminData()} style={{ marginTop: 10 }}>
+            Try again
+          </button>
+        </div>
+      )}
+
       <section className="metric-grid">
         <article className="metric-card">
           <div className="metric-heading">
@@ -219,7 +193,7 @@ export default function AdminPage() {
             <Search size={15} style={{ color: "var(--muted)" }} />
             <input
               style={{ border: 0, padding: "8px 0", outline: 0, fontSize: 13, width: "100%" }}
-              placeholder="Search business or owner…"
+              placeholder="Search business or industry…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -243,7 +217,6 @@ export default function AdminPage() {
               <thead>
                 <tr>
                   <th>Business name</th>
-                  <th>Owner</th>
                   <th>Industry</th>
                   <th>Date joined</th>
                   <th>Status</th>
@@ -255,7 +228,6 @@ export default function AdminPage() {
                     <td>
                       <strong style={{ fontSize: 14 }}>{b.name}</strong>
                     </td>
-                    <td>{b.owner}</td>
                     <td>{b.industry}</td>
                     <td>{b.joined}</td>
                     <td>

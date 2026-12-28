@@ -24,6 +24,7 @@ export interface ReceiptPayload {
   amountPaidNaira: number;
   items: ReceiptLineItem[];
   notes?: string | null;
+  documentType?: "RECEIPT" | "PROFORMA";
 }
 
 export function formatPhoneForWhatsApp(phone?: string | null): string {
@@ -49,9 +50,11 @@ function formatMoney(naira: number, currency = "NGN") {
 }
 
 export function buildWhatsAppReceiptText(payload: ReceiptPayload): string {
+  const isProforma = payload.documentType === "PROFORMA";
   const balanceDue = Math.max(0, payload.netTotalNaira - payload.amountPaidNaira);
-  const statusLabel =
-    payload.paymentStatus === "PAID"
+  const statusLabel = isProforma
+    ? "📄 PROFORMA QUOTE (UNPAID)"
+    : payload.paymentStatus === "PAID"
       ? "✅ PAID IN FULL"
       : payload.paymentStatus === "PARTIAL"
         ? "⏳ PARTIAL PAYMENT"
@@ -63,9 +66,9 @@ export function buildWhatsAppReceiptText(payload: ReceiptPayload): string {
   });
 
   const parts: string[] = [
-    `✨ *${payload.businessName.toUpperCase()}* — Official Receipt`,
+    `✨ *${payload.businessName.toUpperCase()}* — ${isProforma ? "Proforma Invoice / Quote" : "Official Receipt"}`,
     `━━━━━━━━━━━━━━━━━━━━`,
-    `🧾 Order: *#${payload.orderCode}*`,
+    `🧾 ${isProforma ? "Quote" : "Order"}: *#${payload.orderCode}*`,
     `📅 Date: ${payload.saleDate.slice(0, 10)}`,
     payload.customerName ? `👤 Customer: *${payload.customerName}*` : `👤 Customer: Walk-in Buyer`,
     `💳 Status: ${statusLabel}`,
@@ -126,8 +129,10 @@ export function downloadReceiptPdf(payload: ReceiptPayload): void {
   const pageWidth = 210;
   const contentWidth = pageWidth - marginX * 2; // 178mm
 
-  const statusMeta =
-    payload.paymentStatus === "PAID"
+  const isProforma = payload.documentType === "PROFORMA";
+  const statusMeta = isProforma
+    ? { label: "PROFORMA QUOTE", fill: [219, 234, 254] as const, text: [30, 64, 175] as const }
+    : payload.paymentStatus === "PAID"
       ? { label: "PAID IN FULL", fill: [209, 250, 229] as const, text: [6, 95, 70] as const }
       : payload.paymentStatus === "PARTIAL"
         ? { label: "PARTIAL PAYMENT", fill: [254, 243, 199] as const, text: [146, 64, 14] as const }
@@ -145,7 +150,7 @@ export function downloadReceiptPdf(payload: ReceiptPayload): void {
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(9.5);
   pdf.setTextColor(183, 238, 229);
-  pdf.text("OFFICIAL SALES RECEIPT", marginX, 26);
+  pdf.text(isProforma ? "PROFORMA INVOICE / QUOTATION" : "OFFICIAL SALES RECEIPT", marginX, 26);
 
   // Right side header metadata
   pdf.setTextColor(255, 255, 255);
@@ -352,7 +357,7 @@ export function downloadReceiptPdf(payload: ReceiptPayload): void {
     align: "center",
   });
 
-  pdf.save(`Receipt-${payload.orderCode}.pdf`);
+  pdf.save(`${isProforma ? "Quote" : "Receipt"}-${payload.orderCode}.pdf`);
 }
 
 export function printReceipt(payload: ReceiptPayload): void {

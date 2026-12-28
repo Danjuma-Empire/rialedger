@@ -188,7 +188,6 @@ export default function WorkspaceSettingsPage() {
     const { error: authError } = await client.auth.updateUser({
       data: {
         full_name: fullName.trim(),
-        avatar_url: avatarUrl || null,
       },
     });
 

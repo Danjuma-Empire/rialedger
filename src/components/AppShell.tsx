@@ -3,6 +3,7 @@
 import {
   BarChart3,
   ChevronDown,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -29,6 +30,7 @@ const navItems = [
   { label: "Sales & orders", icon: ReceiptText, href: "/sales" },
   { label: "Sourcing & stock in", icon: ShoppingBag, href: "/procurement" },
   { label: "Cashbook", icon: WalletCards, href: "/cashbook" },
+  { label: "Investors", icon: Landmark, href: "/investors" },
   { label: "Customers", icon: Users, href: "/customers" },
   { label: "Reports", icon: BarChart3, href: "/reports" },
 ];

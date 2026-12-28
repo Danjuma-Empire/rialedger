@@ -11,8 +11,10 @@ export default function StandardReceipt({ payload }: StandardReceiptProps) {
   const balanceDue = Math.max(0, payload.netTotalNaira - payload.amountPaidNaira);
   const currency = payload.currency || "NGN";
 
-  const statusBadge =
-    payload.paymentStatus === "PAID"
+  const isProforma = payload.documentType === "PROFORMA";
+  const statusBadge = isProforma
+    ? { label: "PROFORMA QUOTE", bg: "#dbeafe", color: "#1e40af", border: "#bfdbfe" }
+    : payload.paymentStatus === "PAID"
       ? { label: "PAID IN FULL", bg: "#d1fae5", color: "#065f46", border: "#a7f3d0" }
       : payload.paymentStatus === "PARTIAL"
         ? { label: "PARTIAL PAYMENT", bg: "#fef3c7", color: "#92400e", border: "#fde68a" }
@@ -55,7 +57,7 @@ export default function StandardReceipt({ payload }: StandardReceiptProps) {
               marginTop: 4,
             }}
           >
-            Official Sales Receipt
+            {isProforma ? "Proforma Invoice / Quote" : "Official Sales Receipt"}
           </div>
         </div>
         <div style={{ textAlign: "right", fontSize: 12.5 }}>

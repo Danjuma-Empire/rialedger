@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, KeyRound, LoaderCircle, Mail, ShieldCheck } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, KeyRound, LoaderCircle, Mail, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
@@ -9,6 +9,7 @@ import { getSupabaseBrowserClient } from "../../lib/supabase-browser";
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const router = useRouter();
@@ -157,14 +158,15 @@ export default function LoginPage() {
           <form className="login-form" onSubmit={handleSubmit}>
             <label>
               Email address
-              <div className="login-input">
-                <Mail size={16} />
+              <div className="login-input" style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 12px" }}>
+                <Mail size={16} style={{ flexShrink: 0, color: "var(--muted)" }} />
                 <input
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   type="email"
                   placeholder="you@business.com"
                   autoComplete="email"
+                  style={{ border: 0, outline: "none", background: "transparent", width: "100%", padding: "11px 4px", fontSize: 14 }}
                   required
                 />
               </div>
@@ -172,22 +174,36 @@ export default function LoginPage() {
 
             <label>
               Password
-              <div className="login-input">
-                <KeyRound size={16} />
+              <div className="login-input" style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 12px" }}>
+                <KeyRound size={16} style={{ flexShrink: 0, color: "var(--muted)" }} />
                 <input
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   placeholder="Your password"
                   autoComplete="current-password"
+                  style={{ border: 0, outline: "none", background: "transparent", width: "100%", padding: "11px 4px", fontSize: 14 }}
                   required
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  title={showPassword ? "Hide password" : "Show password"}
+                  style={{ background: "transparent", border: 0, padding: 4, cursor: "pointer", color: "var(--muted)", display: "inline-flex", alignItems: "center" }}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
               </div>
             </label>
 
-            <div className="login-options">
-              <label className="remember">
-                <input type="checkbox" /> Remember me
+            <div className="login-options" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <label className="remember" style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13.5, margin: 0 }}>
+                <input
+                  type="checkbox"
+                  style={{ width: 16, height: 16, margin: 0, accentColor: "var(--teal)", flexShrink: 0 }}
+                />
+                <span>Remember me</span>
               </label>
               <Link href="/forgot-password" className="link-button">Forgot password?</Link>
             </div>

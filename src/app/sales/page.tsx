@@ -150,6 +150,7 @@ export default function SalesPage() {
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [savedReceipt, setSavedReceipt] = useState<(ReceiptPayload & { netProfitNaira: number; marginPercent: string }) | null>(null);
+  const [quotePayload, setQuotePayload] = useState<ReceiptPayload | null>(null);
   const [copiedReceipt, setCopiedReceipt] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -1613,6 +1614,52 @@ export default function SalesPage() {
                   {isSaving ? <LoaderCircle className="spin" size={17} /> : <ReceiptText size={17} />}
                   {isSaving ? "Saving order…" : "Complete sale"}
                 </button>
+                <button
+                  className="outline-button"
+                  type="button"
+                  style={{ width: "100%", justifyContent: "center", padding: 10, fontSize: 13, marginTop: 8 }}
+                  disabled={lines.length === 0}
+                  onClick={() => {
+                    const selectedCustomer = customers.find((c) => c.id === customerId);
+                    const itemsPayload = lines
+                      .map((l) => {
+                        const prod = products.find((p) => p.id === l.productId);
+                        if (!prod) return null;
+                        return {
+                          name: prod.name,
+                          sku: prod.sku,
+                          quantity: Number(l.quantity || 1),
+                          unitPriceNaira: Number(l.unitPriceNaira || 0),
+                          discountNaira: Number(l.discountNaira || 0),
+                        };
+                      })
+                      .filter((x): x is NonNullable<typeof x> => x !== null);
+                    if (itemsPayload.length === 0) return;
+                    const quoteGross = itemsPayload.reduce((s, it) => s + it.quantity * it.unitPriceNaira, 0);
+                    const quoteDisc = itemsPayload.reduce((s, it) => s + (it.discountNaira || 0), 0);
+                    const quoteNet = Math.max(0, quoteGross - quoteDisc);
+                    setQuotePayload({
+                      documentType: "PROFORMA",
+                      businessName: workspace?.business_name || "RIA Ledger",
+                      orderCode: `QTE-${orderCode.replace(/^ORD-/, "")}`,
+                      saleDate: saleDate || getTodayIsoDate(),
+                      currency,
+                      customerName: selectedCustomer?.full_name || "Prospective Buyer",
+                      customerPhone: selectedCustomer?.phone || null,
+                      channel,
+                      paymentStatus: "UNPAID",
+                      paymentMethod,
+                      grossTotalNaira: quoteGross,
+                      discountTotalNaira: quoteDisc,
+                      netTotalNaira: quoteNet,
+                      amountPaidNaira: 0,
+                      items: itemsPayload,
+                      notes: orderNotes.trim() || "Proforma quote — stock is not deducted until payment is confirmed.",
+                    });
+                  }}
+                >
+                  <Copy size={15} /> Send Quote / Proforma Invoice
+                </button>
               </div>
             </div>
           </aside>
@@ -2294,6 +2341,56 @@ export default function SalesPage() {
           </section>
         </div>
       )}
+
+      {/* ── MODAL: PROFORMA QUOTE PREVIEW ── */}
+      {quotePayload && (() => {
+        const text = buildWhatsAppReceiptText(quotePayload);
+        return (
+          <div className="modal-overlay" onClick={() => setQuotePayload(null)}>
+            <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ maxHeight: "90vh", overflowY: "auto" }}>
+              <div className="modal-header">
+                <div>
+                  <span className="eyebrow">Proforma Invoice / Quotation</span>
+                  <h3>Quote #{quotePayload.orderCode}</h3>
+                  <p>No stock deducted yet · Share with buyer before payment</p>
+                </div>
+                <button type="button" className="modal-close-btn" onClick={() => setQuotePayload(null)}>
+                  <X size={18} />
+                </button>
+              </div>
+              <StandardReceipt payload={quotePayload} />
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="primary-button"
+                  style={{ background: "#16a34a", flex: 1, justifyContent: "center" }}
+                  onClick={() => openWhatsAppWithText(text, quotePayload.customerPhone)}
+                >
+                  <MessageCircle size={16} /> Send Quote on WhatsApp
+                </button>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(text);
+                    setCopiedReceipt(true);
+                    setTimeout(() => setCopiedReceipt(false), 2500);
+                  }}
+                >
+                  {copiedReceipt ? <Check size={15} /> : <Copy size={15} />}
+                  {copiedReceipt ? "Copied!" : "Copy"}
+                </button>
+                <button type="button" className="outline-button" onClick={() => downloadReceiptPdf(quotePayload)}>
+                  <ArrowDownToLine size={15} /> PDF Quote
+                </button>
+                <button type="button" className="outline-button" onClick={() => printReceipt(quotePayload)}>
+                  <Printer size={15} /> Print
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ── MODAL: RECEIPT PREVIEW & WHATSAPP SHARE FOR ANY ORDER ── */}
       {receiptOrder && (() => {

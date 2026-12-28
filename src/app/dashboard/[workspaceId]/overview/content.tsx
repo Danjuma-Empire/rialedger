@@ -560,8 +560,8 @@ export default function WorkspaceOverviewContent() {
       }));
   }, [periodOrders]);
 
-  const recentOrders = useMemo(() => [...orders].reverse().slice(0, 5), [orders]);
-  const recentCash = useMemo(() => cashEntries.slice(0, 5), [cashEntries]);
+  const recentOrders = useMemo(() => [...orders].reverse().slice(0, 2), [orders]);
+  const recentCash = useMemo(() => cashEntries.slice(0, 2), [cashEntries]);
   const firstName = profile?.full_name?.split(" ")[0] || "there";
 
   // Product-by-Product Profitability Matrix (for selected period)
