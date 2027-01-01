@@ -184,12 +184,12 @@ export default function AdminPage() {
       </section>
 
       <section className="panel" style={{ padding: 0 }}>
-        <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div>
             <h3 style={{ fontFamily: "Georgia, serif", fontSize: 18 }}>Business Adoption Directory</h3>
             <p style={{ color: "var(--muted)", fontSize: 12 }}>Platform-wide tenants (customer contacts remain private)</p>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, border: "1px solid var(--line)", borderRadius: 6, padding: "0 10px", background: "#fff", width: 300 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, border: "1px solid var(--line)", borderRadius: 6, padding: "0 10px", background: "#fff", width: "min(300px, 100%)" }}>
             <Search size={15} style={{ color: "var(--muted)" }} />
             <input
               style={{ border: 0, padding: "8px 0", outline: 0, fontSize: 13, width: "100%" }}

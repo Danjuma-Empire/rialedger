@@ -597,7 +597,7 @@ export default function InvestorsPage() {
 
             <div className="form-group">
               <label>Return / Profit-Sharing Model</label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div className="r-grid-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -887,7 +887,7 @@ export default function InvestorsPage() {
               </button>
             </div>
             <form onSubmit={handleSaveInvestor} style={{ display: "grid", gap: 12 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <div className="r-grid-2">
                 <div className="form-group">
                   <label>Investor Name</label>
                   <input type="text" value={formName} onChange={(e) => setFormName(e.target.value)} required placeholder="e.g. Alhaji Musa" />
@@ -898,7 +898,7 @@ export default function InvestorsPage() {
                 </div>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <div className="r-grid-2">
                 <div className="form-group">
                   <label>Invested Amount ({currency})</label>
                   <input type="number" min="1" value={formAmount} onChange={(e) => setFormAmount(e.target.value)} required placeholder="100000" />

@@ -526,7 +526,7 @@ export default function ProcurementPage() {
             <span style={{ fontSize: 13, fontWeight: 700, color: "var(--teal)" }}>{batchCode}</span>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14 }}>
+          <div className="r-grid-3">
             <div className="form-group">
               <label>Purchase date *</label>
               <input
@@ -567,7 +567,7 @@ export default function ProcurementPage() {
             <CircleHelp size={17} style={{ color: "var(--muted)" }} />
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr", gap: 20 }}>
+          <div className="r-grid-2-wide">
             <div className="form-group">
               <label>Total logistics fee ({currency})</label>
               <input
@@ -584,7 +584,7 @@ export default function ProcurementPage() {
 
             <div className="form-group">
               <label>Allocation method</label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 4 }}>
+              <div className="r-grid-2" style={{ marginTop: 4 }}>
                 <button
                   type="button"
                   style={{

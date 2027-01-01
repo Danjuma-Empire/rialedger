@@ -1275,7 +1275,7 @@ export default function SalesPage() {
       {/* TAB 1: RECORD A SALE (POS WITH BACKDATED SALE DATE)                  */}
       {/* ════════════════════════════════════════════════════════════════════ */}
       {activeTab === "record" && (
-        <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: 24, alignItems: "start" }}>
+        <div className="r-grid-2-wide">
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <section className="panel" style={{ marginBottom: 0 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, borderBottom: "1px solid var(--line)", paddingBottom: 12 }}>
@@ -1286,7 +1286,7 @@ export default function SalesPage() {
                 <span style={{ fontSize: 12, color: "var(--teal)", fontWeight: 600 }}>{orderCode}</span>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+              <div className="r-grid-2">
                 {/* Actual Date of Sale (supports backdating!) */}
                 <div className="form-group">
                   <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1444,7 +1444,7 @@ export default function SalesPage() {
                           gap: 12,
                         }}
                       >
-                        <div style={{ display: "grid", gridTemplateColumns: "2fr 0.7fr 1fr 0.9fr auto", gap: 10, alignItems: "end" }}>
+                        <div className="r-grid-sale-line">
                           <div>
                             <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}>
                               Product
@@ -2489,7 +2489,7 @@ export default function SalesPage() {
                   />
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div className="r-grid-2">
                   <div className="form-group">
                     <label>Collection Date *</label>
                     <input
@@ -2659,15 +2659,12 @@ export default function SalesPage() {
 
                 {showCustomCatInput && (
                   <div
+                    className="r-grid-quick-cat"
                     style={{
                       background: "#f2f7f5",
                       border: "1px solid #bde0d7",
                       borderRadius: 8,
                       padding: 12,
-                      display: "grid",
-                      gridTemplateColumns: "1.4fr 0.7fr auto",
-                      gap: 10,
-                      alignItems: "end",
                     }}
                   >
                     <div className="form-group">
@@ -2699,7 +2696,7 @@ export default function SalesPage() {
                   </div>
                 )}
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+                <div className="r-grid-3">
                   <div className="form-group">
                     <label>
                       Cost price ({currency}) *

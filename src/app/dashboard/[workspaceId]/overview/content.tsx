@@ -900,7 +900,7 @@ export default function WorkspaceOverviewContent() {
 
       {/* Business Health Score & Actionable Insights */}
       <section className="panel" style={{ padding: "18px 22px", marginBottom: 20 }}>
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 0.9fr) 1.5fr", gap: 20, alignItems: "center" }}>
+        <div className="r-grid-2-health">
           <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
             <div
               style={{
@@ -997,7 +997,7 @@ export default function WorkspaceOverviewContent() {
       </section>
 
       {/* Interactive Multi-Chart Suite & Investor Snapshot */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.45fr 1fr", gap: 20, marginBottom: 20 }}>
+      <div className="r-grid-2-wide" style={{ marginBottom: 20 }}>
         {/* Chooseable Analytics Charts */}
         <article className="panel" style={{ padding: 22, marginBottom: 0 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
@@ -1195,7 +1195,7 @@ export default function WorkspaceOverviewContent() {
             </div>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10, marginBottom: 18, borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
+          <div className="r-grid-4" style={{ marginBottom: 18, borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)", padding: "12px 0" }}>
             <div>
               <span style={{ display: "block", color: "var(--muted)", fontSize: 11 }}>Units sold</span>
               <strong style={{ fontSize: 15 }}>{pnl.unitsSold}</strong>
@@ -1230,7 +1230,7 @@ export default function WorkspaceOverviewContent() {
       </div>
 
       {/* Activity & Category Margin */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+      <div className="r-grid-2">
         {/* Recent Activity */}
         <article className="panel" style={{ padding: 22 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
@@ -1329,7 +1329,7 @@ export default function WorkspaceOverviewContent() {
       </div>
 
       {/* Product Profitability Matrix & Slow/Tied-Up Stock */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 20, marginTop: 20 }}>
+      <div className="r-grid-2-wide" style={{ marginTop: 20 }}>
         <article className="panel" style={{ padding: 22 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
             <div>

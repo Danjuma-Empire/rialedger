@@ -700,7 +700,7 @@ export default function CustomersPage() {
                   />
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div className="r-grid-2">
                   <div className="form-group">
                     <label>WhatsApp / Phone number</label>
                     <input
@@ -1001,7 +1001,7 @@ export default function CustomersPage() {
             </div>
 
             {/* 4 Mini Summary Metrics */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginBottom: 20 }}>
+            <div className="r-grid-4" style={{ marginBottom: 20 }}>
               <div style={{ background: "#edf7f4", padding: "12px 14px", borderRadius: 8 }}>
                 <span style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", display: "block" }}>Lifetime Spend</span>
                 <strong style={{ fontSize: 17, color: "var(--teal-dark)" }}>

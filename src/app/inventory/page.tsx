@@ -998,7 +998,7 @@ export default function InventoryPage() {
                   />
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1.15fr 0.85fr", gap: 12 }}>
+                <div className="r-grid-2">
                   <div className="form-group">
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                       <label style={{ margin: 0 }}>
@@ -1089,15 +1089,12 @@ export default function InventoryPage() {
                 {/* Inline Custom Category Creator */}
                 {showCustomCatInput && (
                   <div
+                    className="r-grid-quick-cat"
                     style={{
                       background: "#f2f7f5",
                       border: "1px solid #bde0d7",
                       borderRadius: 8,
                       padding: 12,
-                      display: "grid",
-                      gridTemplateColumns: "1.4fr 0.7fr auto",
-                      gap: 10,
-                      alignItems: "end",
                     }}
                   >
                     <div className="form-group">
@@ -1135,7 +1132,7 @@ export default function InventoryPage() {
                 )}
 
                 {/* Pricing & Stock Grid */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+                <div className="r-grid-3">
                   <div className="form-group">
                     <label>
                       Cost price ({currency}) *

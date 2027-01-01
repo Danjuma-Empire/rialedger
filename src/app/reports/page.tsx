@@ -316,7 +316,7 @@ export default function ReportsPage() {
       </section>
 
       {/* Report Statements Grid */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 20 }}>
+      <div className="r-grid-2-wide">
         {/* P&L Panel */}
         <section className="panel" style={{ padding: 24 }}>
           <div style={{ borderBottom: "1px solid var(--line)", paddingBottom: 14, marginBottom: 18, display: "flex", justifyContent: "space-between", alignItems: "center" }}>

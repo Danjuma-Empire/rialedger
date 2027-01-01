@@ -404,7 +404,7 @@ export default function CashbookPage() {
             </button>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10, marginBottom: 18 }}>
+          <div className="r-grid-4" style={{ marginBottom: 18 }}>
             {(Object.keys(typeLabels) as EntryType[]).map((type) => (
               <button
                 key={type}
@@ -470,7 +470,7 @@ export default function CashbookPage() {
           )}
 
           <form onSubmit={handleSubmit}>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 14 }}>
+            <div className="r-grid-4">
               <div className="form-group">
                 <label>Amount ({currency}) *</label>
                 <input
@@ -776,7 +776,7 @@ export default function CashbookPage() {
                   required
                 />
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <div className="r-grid-2">
                 <div className="form-group">
                   <label>Amount ({currency})</label>
                   <input

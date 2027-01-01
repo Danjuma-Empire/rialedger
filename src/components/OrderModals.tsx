@@ -207,7 +207,7 @@ export function EditOrderModal({
             </p>
           )}
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16 }}>
+          <div className="r-grid-2" style={{ marginBottom: 16 }}>
             <div className="form-group">
               <label>Customer</label>
               <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
@@ -296,15 +296,12 @@ export function EditOrderModal({
               {lines.map((line, idx) => (
                 <div
                   key={idx}
+                  className="r-grid-sale-line"
                   style={{
                     background: "#faf8f3",
                     border: "1px solid var(--line)",
                     borderRadius: 8,
                     padding: 12,
-                    display: "grid",
-                    gridTemplateColumns: "2fr 0.65fr 0.9fr 0.85fr auto",
-                    gap: 8,
-                    alignItems: "end",
                   }}
                 >
                   <div>
