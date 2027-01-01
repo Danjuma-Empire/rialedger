@@ -121,19 +121,6 @@ export function AppShell({
         style={{
           width: isCollapsed ? 72 : 254,
           flex: isCollapsed ? "0 0 72px" : "0 0 254px",
-          background: "#17211f",
-          color: "#eef4ed",
-          display: "flex",
-          flexDirection: "column",
-          position: "sticky",
-          top: 0,
-          height: "100vh",
-          overflowY: "auto",
-          overflowX: "hidden",
-          transition: "width 0.25s cubic-bezier(0.4, 0, 0.2, 1), flex 0.25s cubic-bezier(0.4, 0, 0.2, 1)",
-          zIndex: 40,
-          borderRight: "1px solid #283733",
-          padding: 0,
         }}
       >
         {/* Header / Brand */}
@@ -542,32 +529,9 @@ export function AppShell({
       </aside>
 
       {/* Main Content Area */}
-      <section
-        className="content-area app-main-area"
-        style={{
-          flex: 1,
-          minWidth: 0,
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        <header
-          className="topbar app-topbar"
-          style={{
-            minHeight: 70,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "14px 36px",
-            borderBottom: "1px solid var(--line, #dedad0)",
-            background: "rgba(255, 254, 250, 0.95)",
-            backdropFilter: "blur(8px)",
-            position: "sticky",
-            top: 0,
-            zIndex: 30,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+      <section className="content-area app-main-area">
+        <header className="topbar app-topbar">
+          <div className="topbar-left">
             <button
               type="button"
               className="mobile-menu-trigger"
@@ -576,19 +540,19 @@ export function AppShell({
             >
               {isMobileOpen ? <X size={20} /> : <Menu size={20} />}
             </button>
-            <div>
+            <div style={{ minWidth: 0 }}>
               {pageKicker && (
                 <span style={{ display: "block", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--teal)", fontWeight: 700 }}>
                   {pageKicker}
                 </span>
               )}
-              <h1 style={{ fontFamily: "Georgia, serif", fontSize: 24, fontWeight: 400, color: "var(--ink)", lineHeight: 1.2 }}>
+              <h1 style={{ fontFamily: "Georgia, serif", fontSize: "clamp(19px, 3vw, 24px)", fontWeight: 400, color: "var(--ink)", lineHeight: 1.2, margin: 0 }}>
                 {pageTitle || "Overview"}
               </h1>
             </div>
           </div>
 
-          <div className="topbar-right" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="topbar-right">
             {actions || (
               <>
                 <Link className="outline-button" href="/reports">
@@ -602,16 +566,7 @@ export function AppShell({
           </div>
         </header>
 
-        <div
-          className="content-scroll app-content-body"
-          style={{
-            flex: 1,
-            padding: "32px 36px 64px",
-            maxWidth: 1440,
-            width: "100%",
-            margin: "0 auto",
-          }}
-        >
+        <div className="content-scroll app-content-body">
           {children}
         </div>
       </section>
